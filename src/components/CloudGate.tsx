@@ -1,8 +1,8 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Eye, EyeOff, LogIn, Upload, UtensilsCrossed } from 'lucide-react'
+import { Eye, EyeOff, LogIn, Upload } from 'lucide-react'
 import { db } from '../db/schema'
 import { useEffect, useState, type ReactNode } from 'react'
-import { CLOUD_ENABLED, createCloudUser, deviceReady, firstSync, getSession, onSyncState, pendingCount, signInCloud, signOutCloud, startAutoSync, syncNow, syncState, uploadAll, localRows, readSeedFile } from '../lib/cloud'
+import { CLOUD_ENABLED, createCloudUser, deviceReady, firstSync, getSession, onSyncState, pendingCount, signInCloud, signOutCloud, startAutoSync, syncNow, syncState, uploadAll, localRows, readSeedFile, listBackups, dailyBackup, downloadBackup, restoreBackup, type CloudBackup } from '../lib/cloud'
 import { Button, Field, Input } from './ui'
 
 /**
@@ -91,7 +91,7 @@ function LoginScreen({ onDone, error: outer }: { onDone: () => void; error?: str
     <div className="flex min-h-dvh items-center justify-center bg-bg p-5">
       <form onSubmit={submit} className="elev w-full max-w-sm rounded-3xl bg-surface p-6">
         <div className="mb-5 flex items-center gap-3">
-          <span className="grid h-12 w-12 place-items-center rounded-2xl bg-brand text-white"><UtensilsCrossed size={24} /></span>
+          <img src="./icon.svg" alt="" className="h-16 w-16 rounded-2xl shadow-lg" />
           <div>
             <h1 className="text-xl font-bold">Comedor Fortuna</h1>
             <p className="text-sm text-muted">{create ? 'Crear el usuario del comedor' : 'Entra con el usuario del comedor'}</p>
@@ -161,6 +161,58 @@ export function CloudCard() {
           Salir de este equipo
         </Button>
       </div>
+      <BackupsSection />
+    </div>
+  )
+}
+
+/** Copias diarias automáticas guardadas en la base en línea: ver, bajar al equipo o volver a una. */
+function BackupsSection() {
+  const [list, setList] = useState<CloudBackup[] | null>(null)
+  const [busy, setBusy] = useState('')
+  const [msg, setMsg] = useState('')
+  const load = () => listBackups().then(setList).catch((e) => setMsg((e as Error).message))
+  useEffect(() => { void load() }, [])
+  async function now() {
+    setMsg(''); setBusy('Guardando copia…')
+    try { await dailyBackup(true); await load(); setMsg('Copia de hoy guardada.') } catch (e) { setMsg((e as Error).message) } finally { setBusy('') }
+  }
+  async function save(b: CloudBackup) {
+    setBusy('Bajando…')
+    try {
+      const blob = await downloadBackup(b.name)
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob); a.download = `comedor-copia-${b.name}`; a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+    } catch (e) { setMsg((e as Error).message) } finally { setBusy('') }
+  }
+  async function restore(b: CloudBackup) {
+    const d = b.date.split('-').reverse().join('/')
+    if (!confirm(`¿Volver todo al ${d}? Lo que se registró después de esa copia se perderá en TODOS los equipos.`)) return
+    if (!confirm('Confirma otra vez: ¿volver a la copia del ' + d + '?')) return
+    setMsg('')
+    try { await restoreBackup(b.name, setBusy); setMsg(`Listo: los datos volvieron al ${d}.`) } catch (e) { setMsg('No se pudo restaurar: ' + (e as Error).message) } finally { setBusy('') }
+  }
+  return (
+    <div className="mt-5 border-t border-line pt-4">
+      <h3 className="text-sm font-semibold">Copias de seguridad automáticas</h3>
+      <p className="mt-1 text-xs text-muted">Cada día se guarda sola una copia completa en la base en línea. Se guardan las de los últimos 14 días.</p>
+      {busy && <p role="status" className="mt-2 text-sm font-medium text-primary">{busy}</p>}
+      {msg && <p className="mt-2 text-sm">{msg}</p>}
+      <ul className="mt-2 divide-y divide-line text-sm">
+        {list === null && <li className="py-2 text-muted">Cargando copias…</li>}
+        {list?.length === 0 && <li className="py-2 text-muted">Aún no hay copias. La primera se hace sola en unos segundos.</li>}
+        {list?.map((b) => (
+          <li key={b.name} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <span className="tnum">{b.date.split('-').reverse().join('/')} <span className="text-xs text-muted">· {(b.size / 1048576).toFixed(1)} MB</span></span>
+            <span className="flex gap-2">
+              <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => void save(b)}>Bajar</Button>
+              <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => void restore(b)}>Volver a esta</Button>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <Button className="mt-2" variant="secondary" disabled={!!busy} onClick={() => void now()}>Guardar copia ahora</Button>
     </div>
   )
 }

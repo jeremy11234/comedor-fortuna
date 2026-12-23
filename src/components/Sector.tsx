@@ -64,7 +64,7 @@ export function ProfileButton({ L, onOpen }: { L: Lookups; onOpen: () => void })
   const c = list.find((x) => x.id === current)
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none sm:gap-3">
-      <img src="./icon.svg" alt="" className="hidden h-9 w-9 shrink-0 rounded-xl sm:block lg:hidden" />
+      <img src="./icon.svg" alt="" className="h-9 w-9 shrink-0 rounded-xl shadow-sm lg:hidden" />
       <span className="hidden text-base font-semibold md:block lg:hidden">Comedor Fortuna</span>
       {c && (
         <button

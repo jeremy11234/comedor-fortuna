@@ -291,7 +291,8 @@ export async function uploadAll(rows: SeedRow[], onProgress: (text: string) => v
   await db.transaction('rw', SYNCED.map((t) => db.table(t)), async (tx) => {
     ;(tx as unknown as Record<string, unknown>)[REMOTE] = true
     for (const t of SYNCED) {
-      await db.table(t).clear()
+      if (t === 'settings') await db.table(t).where('key').noneOf([...LOCAL_SETTINGS]).delete()
+      else await db.table(t).clear()
       const mine = valid.filter((r) => r.tbl === t).map((r) => r.data)
       if (mine.length) await db.table(t).bulkPut(mine)
     }
@@ -338,6 +339,102 @@ export function startAutoSync() {
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && scheduleSync(200))
   setInterval(() => scheduleSync(0), 60_000)
   scheduleSync(300)
+  // copia diaria automática: al abrir y luego cada hora (se hace una sola vez por día entre todos los equipos)
+  const backup = () => { if (navigator.onLine) dailyBackup().catch(() => {}) }
+  setTimeout(backup, 20_000)
+  setInterval(backup, 3_600_000)
 }
 
 export { Dexie }
+
+/* ---------------------------------------------------------------- Copias de seguridad automáticas */
+
+const BUCKET = 'copias'
+const KEEP_DAYS = 14
+
+export interface CloudBackup { name: string; date: string; size: number }
+
+/** Copias guardadas en la base en línea, la más nueva primero. */
+export async function listBackups(): Promise<CloudBackup[]> {
+  const { data, error } = await cloud().storage.from(BUCKET).list('', { limit: 100, sortBy: { column: 'name', order: 'desc' } })
+  if (error) throw new Error(error.message)
+  return (data ?? [])
+    .filter((f) => /^\d{4}-\d{2}-\d{2}\.json\.gz$/.test(f.name))
+    .map((f) => ({ name: f.name, date: f.name.slice(0, 10), size: Number((f.metadata as { size?: number } | null)?.size ?? 0) }))
+}
+
+async function gzip(text: string): Promise<Blob> {
+  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))
+  return new Response(stream).blob()
+}
+
+const limaDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima' }).format(new Date())
+
+/**
+ * Una vez al día, el primer equipo que abre la app guarda una copia completa en la base
+ * (comprimida, unos 6 MB) y borra las de más de 14 días. No hay que tocar nada.
+ */
+export async function dailyBackup(force = false): Promise<'hecha' | 'ya-habia' | 'omitida'> {
+  if (!CLOUD_ENABLED || typeof CompressionStream === 'undefined') return 'omitida'
+  if (pendingCount() > 0) await push() // la copia lleva lo último de este equipo
+  const day = limaDay()
+  const list = await listBackups()
+  if (!force && list.some((b) => b.date === day)) return 'ya-habia'
+  const rows = await localRows()
+  if (!rows.some((r) => r.tbl === 'consumptions')) return 'omitida' // equipo vacío: no pisar una copia buena
+  const blob = await gzip(JSON.stringify(rows))
+  const { error } = await cloud().storage.from(BUCKET).upload(`${day}.json.gz`, blob, { upsert: true, contentType: 'application/gzip' })
+  if (error) throw new Error(error.message)
+  const old = list.filter((b) => b.date < addDaysISO(day, -KEEP_DAYS)).map((b) => b.name)
+  if (old.length) await cloud().storage.from(BUCKET).remove(old)
+  localStorage.setItem('fortuna-cloud-backup', new Date().toISOString())
+  return 'hecha'
+}
+
+function addDaysISO(d: string, n: number) {
+  const t = new Date(`${d}T12:00:00Z`)
+  t.setUTCDate(t.getUTCDate() + n)
+  return t.toISOString().slice(0, 10)
+}
+
+/** Descarga una copia guardada (para guardarla aparte, en el equipo). */
+export async function downloadBackup(name: string): Promise<Blob> {
+  const { data, error } = await cloud().storage.from(BUCKET).download(name)
+  if (error || !data) throw new Error(error?.message ?? 'No se pudo bajar la copia.')
+  return data
+}
+
+/**
+ * Vuelve todos los equipos al estado de una copia: lo que no está en la copia se borra
+ * y lo de la copia se vuelve a poner. Los demás equipos lo reciben solos.
+ */
+export async function restoreBackup(name: string, onProgress: (t: string) => void) {
+  onProgress('Bajando la copia…')
+  const blob = await downloadBackup(name)
+  const rows = await readSeedFile(new File([blob], name))
+  onProgress('Comparando con los datos actuales…')
+  await syncNow()
+  const keep = new Set(rows.map((r) => `${r.tbl}|${r.id}`))
+  const gone: { tbl: string; id: string; data: null; deleted: true }[] = []
+  for (const t of SYNCED) for (const k of (await db.table(t).toCollection().primaryKeys()) as string[]) if (!keep.has(`${t}|${k}`) && !(t === 'settings' && LOCAL_SETTINGS.has(String(k)))) gone.push({ tbl: t, id: String(k), data: null, deleted: true })
+  const all = [...rows.map((r) => ({ tbl: r.tbl, id: r.id, data: r.data, deleted: false })), ...gone]
+  for (let i = 0; i < all.length; i += 1000) {
+    const { error } = await cloud().from('records').upsert(all.slice(i, i + 1000), { onConflict: 'tbl,id' })
+    if (error) throw new Error(error.message)
+    onProgress(`Restaurando… ${Math.min(i + 1000, all.length).toLocaleString('es-PE')} de ${all.length.toLocaleString('es-PE')}`)
+  }
+  // este equipo queda igual que la copia
+  await db.transaction('rw', SYNCED.map((t) => db.table(t)), async (tx) => {
+    ;(tx as unknown as Record<string, unknown>)[REMOTE] = true
+    for (const t of SYNCED) {
+      if (t === 'settings') await db.table(t).where('key').noneOf([...LOCAL_SETTINGS]).delete()
+      else await db.table(t).clear()
+      const mine = rows.filter((r) => r.tbl === t).map((r) => r.data)
+      if (mine.length) await db.table(t).bulkPut(mine)
+    }
+  })
+  pending = {}
+  localStorage.setItem(PENDING, '{}')
+  const { data: top } = await cloud().from('records').select('seq').order('seq', { ascending: false }).limit(1)
+  localStorage.setItem(LAST_SEQ, String(top?.[0]?.seq ?? 0))
+}

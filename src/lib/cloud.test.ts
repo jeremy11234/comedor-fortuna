@@ -94,3 +94,45 @@ describe('compartir datos entre equipos', () => {
     expect(A.pendingCount()).toBe(0)
   })
 })
+
+describe('copias de seguridad automáticas', () => {
+  it('guarda una copia por día y al volver a ella borra lo posterior', async () => {
+    const server = fakeServer()
+    const files = new Map<string, Blob>()
+    const storage = {
+      from: () => ({
+        list: async () => ({ data: [...files.keys()].sort().reverse().map((name) => ({ name, metadata: { size: files.get(name)!.size } })), error: null }),
+        upload: async (name: string, b: Blob) => { files.set(name, b); return { error: null } },
+        download: async (name: string) => ({ data: files.get(name) ?? null, error: files.has(name) ? null : { message: 'no' } }),
+        remove: async (names: string[]) => { names.forEach((n) => files.delete(n)); return { error: null } },
+      }),
+    }
+    localStorage.clear()
+    const C = await import('./cloud')
+    C.__useTestClient({ ...server.client, storage })
+    const { db } = await import('../db/schema')
+    C.trackChanges(db)
+    for (const t of db.tables) await t.clear()
+    await db.workers.add({ id: 'k1', docNumber: 'K1', firstNames: 'Rosa', lastNames: '', status: 'activo', createdAt: 'x' })
+    await db.consumptions.add({ id: 'c1', workerId: 'k1' } as never)
+    await db.settings.put({ key: 'lastBackupAt', value: 'local' } as never)
+    await new Promise((r) => setTimeout(r, 50))
+    await C.syncNow()
+    expect(await C.dailyBackup()).toBe('hecha')
+    expect(await C.dailyBackup()).toBe('ya-habia') // una sola por día
+    const [copy] = await C.listBackups()
+    expect(copy.name).toMatch(/^\d{4}-\d{2}-\d{2}\.json\.gz$/)
+    // después de la copia se registra algo más
+    await db.workers.add({ id: 'k2', docNumber: 'K2', firstNames: 'Luis', lastNames: '', status: 'activo', createdAt: 'x' })
+    await new Promise((r) => setTimeout(r, 50))
+    await C.syncNow()
+    expect(server.rows.get('workers|k2')?.deleted).toBe(false)
+    await C.restoreBackup(copy.name, () => {})
+    expect(server.rows.get('workers|k2')?.deleted).toBe(true)
+    expect(server.rows.get('workers|k1')?.deleted).toBe(false)
+    expect(await db.workers.get('k2')).toBeUndefined()
+    expect((await db.workers.get('k1'))?.firstNames).toBe('Rosa')
+    expect((await db.settings.get('lastBackupAt'))?.value).toBe('local')
+    expect(C.pendingCount()).toBe(0)
+  })
+})
