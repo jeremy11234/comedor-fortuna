@@ -313,13 +313,21 @@ export async function localRows(): Promise<SeedRow[]> {
 
 /** Lee el archivo de datos para la base (comedor-base.json o .json.gz). */
 export async function readSeedFile(file: File): Promise<SeedRow[]> {
+  // se reconoce por el contenido, no por el nombre (el iPhone a veces cambia el nombre o la extensión)
+  const head = new Uint8Array(await file.slice(0, 2).arrayBuffer())
   let text: string
-  if (file.name.endsWith('.gz')) {
+  if (head[0] === 0x1f && head[1] === 0x8b) {
+    if (typeof DecompressionStream === 'undefined') throw new Error('Este navegador no puede abrir el archivo comprimido. Actualiza el iPhone o iPad, o usa el archivo comedor-base.json.')
     const stream = file.stream().pipeThrough(new DecompressionStream('gzip'))
     text = await new Response(stream).text()
   } else text = await file.text()
-  const rows = JSON.parse(text) as SeedRow[]
-  if (!Array.isArray(rows) || !rows.length || !rows[0].tbl) throw new Error('Ese archivo no es el archivo de datos del comedor.')
+  let rows: SeedRow[]
+  try {
+    rows = JSON.parse(text) as SeedRow[]
+  } catch {
+    throw new Error(`No pude leer "${file.name}". Elige el archivo comedor-base.json.gz que te mandé.`)
+  }
+  if (!Array.isArray(rows) || !rows.length || !rows[0].tbl) throw new Error(`"${file.name}" no es el archivo de datos del comedor. Elige comedor-base.json.gz.`)
   return rows
 }
 

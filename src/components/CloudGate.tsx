@@ -197,7 +197,7 @@ function EmptyCloud({ onDone }: { onDone: () => void }) {
           <div className="mt-5 flex flex-col gap-3">
             <label className="flex h-14 cursor-pointer items-center justify-center gap-2 rounded-lg bg-primary px-4 text-base font-medium text-on-primary">
               <Upload size={18} /> Elegir el archivo de datos
-              <input type="file" accept=".gz,.json,application/json,application/gzip" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void run(() => readSeedFile(f)) }} />
+              <input type="file" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void run(() => readSeedFile(f)) }} />
             </label>
             <p className="text-xs text-muted">Es el archivo <b>comedor-base.json.gz</b> que te mandé. Guárdalo antes en tu iPhone o iPad (app Archivos).</p>
             {!!local && (
