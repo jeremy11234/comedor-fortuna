@@ -1,0 +1,40 @@
+name: Publicar la app en GitHub Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc -b
+      - run: npx vite build
+        env:
+          # dirección y clave PÚBLICA del proyecto (la clave publicable no da acceso sin iniciar sesión)
+          VITE_SUPABASE_URL: https://ukphyfskmniptdrofati.supabase.co
+          VITE_SUPABASE_KEY: sb_publishable_Jgp-AYV4opa9RTPhDX0g3g_PPGOhhta
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
