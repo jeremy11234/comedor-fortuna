@@ -136,3 +136,25 @@ describe('copias de seguridad automáticas', () => {
     expect(C.pendingCount()).toBe(0)
   })
 })
+
+describe('contraseña para cambiar de sector', () => {
+  it('con internet la confirma la base; sin internet, la huella guardada', async () => {
+    const server = fakeServer()
+    const auth = {
+      ...server.client.auth,
+      signInWithPassword: async ({ password }: { password: string }) => (password === 'clave-buena' ? { data: { session: {} }, error: null } : { data: {}, error: { message: 'Invalid login credentials' } }),
+    }
+    localStorage.clear()
+    const C = await import('./cloud')
+    C.__useTestClient({ ...server.client, auth })
+    await C.signInCloud('comedor', 'clave-buena')
+    expect(localStorage.getItem('fortuna-cloud-pw')).not.toContain('clave-buena')
+    expect(await C.checkPassword('clave-buena')).toBe(true)
+    expect(await C.checkPassword('otra')).toBe(false)
+    const nav = globalThis.navigator as { onLine: boolean }
+    Object.defineProperty(globalThis, 'navigator', { value: { onLine: false }, configurable: true })
+    expect(await C.checkPassword('clave-buena')).toBe(true)
+    expect(await C.checkPassword('otra')).toBe(false)
+    Object.defineProperty(globalThis, 'navigator', { value: nav, configurable: true })
+  })
+})

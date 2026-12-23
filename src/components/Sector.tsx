@@ -1,11 +1,12 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check, ChevronDown, Eye, EyeOff, Lock } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { db } from '../db/schema'
 import type { Company } from '../db/schema'
 import { MAIN_COMPANY } from '../lib/organize'
 import { setSectorId, type Lookups } from '../lib/hooks'
-import { cx } from './ui'
+import { CLOUD_ENABLED, checkPassword } from '../lib/cloud'
+import { Button, cx } from './ui'
 
 const KEY = 'fortuna-sector'
 
@@ -101,7 +102,16 @@ export function ProfilePicker({ L, open, forced, onClose }: { L: Lookups; open: 
     }
     return m
   }, [])
+  const [asking, setAsking] = useState<Company | null>(null)
+  useEffect(() => { if (!open) setAsking(null) }, [open])
   if (!open) return null
+  const pick = (c: Company) => {
+    // cambiar de un sector a otro pide la contraseña del comedor (la primera elección, al entrar, no)
+    if (!forced && c.id !== current && CLOUD_ENABLED) return setAsking(c)
+    set(c.id)
+    onClose()
+  }
+  if (asking) return <SectorPassword sector={sectorLabel(asking.name)} onOk={() => { set(asking.id); setAsking(null); onClose() }} onCancel={() => { setAsking(null); onClose() }} />
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4" onClick={forced ? undefined : onClose}>
       <div role="dialog" aria-modal="true" aria-label="Elegir sector" className="w-full max-w-lg rounded-t-3xl bg-surface p-5 pb-8 shadow-xl sm:rounded-3xl sm:pb-5" onClick={(e) => e.stopPropagation()}>
@@ -119,7 +129,7 @@ export function ProfilePicker({ L, open, forced, onClose }: { L: Lookups; open: 
             return (
               <button
                 key={c.id}
-                onClick={() => { set(c.id); onClose() }}
+                onClick={() => pick(c)}
                 className={cx('flex items-center gap-4 rounded-2xl border-2 p-4 text-left transition-colors', on ? 'border-primary bg-primary/5' : 'border-line hover:border-primary')}
               >
                 <span className={cx('flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-lg font-bold', on ? 'bg-primary text-on-primary' : 'bg-brand text-white')}>
@@ -129,12 +139,65 @@ export function ProfilePicker({ L, open, forced, onClose }: { L: Lookups; open: 
                   <span className="block text-lg font-semibold">{sectorLabel(c.name)}</span>
                   <span className="block text-sm text-muted">{n ? `${n} trabajadores` : 'Todavía sin trabajadores'}</span>
                 </span>
-                {on && <Check size={22} className="text-primary" />}
+                {on ? <Check size={22} className="text-primary" /> : !forced && CLOUD_ENABLED && <Lock size={18} className="text-muted" aria-label="Pide contraseña" />}
               </button>
             )
           })}
         </div>
       </div>
+    </div>
+  )
+}
+
+/** Pide la contraseña del comedor antes de pasar a otro sector. */
+function SectorPassword({ sector, onOk, onCancel }: { sector: string; onOk: () => void; onCancel: () => void }) {
+  const [pw, setPw] = useState('')
+  const [show, setShow] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!pw) return
+    setBusy(true); setError('')
+    try {
+      if (await checkPassword(pw)) onOk()
+      else { setError('Contraseña incorrecta.'); setPw('') }
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4" onClick={onCancel}>
+      <form role="dialog" aria-modal="true" aria-label="Contraseña para cambiar de sector" onSubmit={submit} className="w-full max-w-sm rounded-t-3xl bg-surface p-5 pb-8 shadow-xl sm:rounded-3xl sm:pb-5" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-3">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><Lock size={22} /></span>
+          <div>
+            <h2 className="text-lg font-bold">Cambiar a {sector}</h2>
+            <p className="text-sm text-muted">Escribe la contraseña del comedor.</p>
+          </div>
+        </div>
+        <div className="relative mt-4">
+          <input
+            autoFocus
+            type={show ? 'text' : 'password'}
+            autoComplete="current-password"
+            value={pw}
+            onChange={(e) => setPw(e.target.value)}
+            aria-label="Contraseña"
+            className="h-12 w-full rounded-xl border border-line bg-bg px-3 pr-12 text-base outline-none focus:border-primary"
+          />
+          <button type="button" onClick={() => setShow(!show)} aria-label={show ? 'Ocultar contraseña' : 'Ver contraseña'} className="absolute right-1 top-1 grid h-10 w-10 place-items-center rounded-lg text-muted hover:bg-surface">
+            {show ? <EyeOff size={20} /> : <Eye size={20} />}
+          </button>
+        </div>
+        {error && <p role="alert" className="mt-2 text-sm font-medium text-bad">{error}</p>}
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <Button type="button" variant="secondary" onClick={onCancel}>Cancelar</Button>
+          <Button type="submit" disabled={!pw || busy}>{busy ? 'Comprobando…' : 'Cambiar'}</Button>
+        </div>
+      </form>
     </div>
   )
 }

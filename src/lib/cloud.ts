@@ -105,7 +105,45 @@ export async function getSession(): Promise<Session | null> {
 export async function signInCloud(user: string, password: string) {
   const { data, error } = await cloud().auth.signInWithPassword({ email: toEmail(user), password })
   if (error) throw new Error(error.message.includes('Invalid login') ? 'Usuario o contraseña incorrectos.' : `No se pudo entrar: ${error.message}`)
+  await rememberPassword(user, password)
   return data.session
+}
+
+/* ---------------------------------------------------------------- Contraseña para cambiar de sector */
+
+const PW_KEY = 'fortuna-cloud-pw'
+const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('')
+async function pbkdf2(password: string, saltHex: string) {
+  const salt = new Uint8Array(saltHex.match(/../g)!.map((h) => parseInt(h, 16)))
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits'])
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 150_000, hash: 'SHA-256' }, key, 256))
+}
+
+/** Guarda en el equipo solo una huella de la contraseña (no la contraseña), para comprobarla sin internet. */
+async function rememberPassword(user: string, password: string) {
+  try {
+    const salt = hex(crypto.getRandomValues(new Uint8Array(16)).buffer)
+    localStorage.setItem(PW_KEY, JSON.stringify({ user, salt, hash: await pbkdf2(password, salt) }))
+  } catch { /* sin crypto: se comprobará con internet */ }
+}
+
+/**
+ * Comprueba la contraseña del comedor (para cambiar de sector).
+ * Con internet la confirma la base; sin internet, la huella guardada al entrar.
+ */
+export async function checkPassword(password: string): Promise<boolean> {
+  if (!CLOUD_ENABLED) return true // vista de prueba sin usuario
+  const saved = JSON.parse(localStorage.getItem(PW_KEY) ?? 'null') as { user: string; salt: string; hash: string } | null
+  const user = saved?.user ?? (await getSession())?.user?.email?.split('@')[0]
+  if (!user) return false
+  if (navigator.onLine) {
+    const { error } = await cloud().auth.signInWithPassword({ email: toEmail(user), password })
+    if (!error) { await rememberPassword(user, password); return true }
+    if (/invalid login/i.test(error.message)) return false
+    // error de red: se comprueba con la huella
+  }
+  if (!saved) throw new Error('Sin internet no se puede comprobar la contraseña en este equipo. Conéctate y vuelve a intentar.')
+  return (await pbkdf2(password, saved.salt)) === saved.hash
 }
 
 /** Solo la primera vez: crea el único usuario del comedor. Luego el servidor no deja crear otros. */
@@ -118,6 +156,7 @@ export async function createCloudUser(user: string, password: string) {
 }
 
 export async function signOutCloud() {
+  localStorage.removeItem(PW_KEY)
   if (CLOUD_ENABLED) await cloud().auth.signOut()
 }
 
