@@ -16,7 +16,7 @@ import type {
   User,
   Worker,
 } from '../db/schema'
-import { addDays, formatDate, inRange, today } from './dates'
+import { addDays, formatDate, fortnight14, inRange, today } from './dates'
 
 export class BusinessError extends Error {
   code: string
@@ -820,5 +820,56 @@ export async function registerExtra(db: ComedorDB, user: User, data: { companyId
     await db.charges.bulkAdd(splitCharges(rule, c))
     await audit(db, user, 'registrar plato extra', 'consumo', c.id, undefined, c)
     return c
+  })
+}
+
+/* ---------------------------------------------------------------- Deuda por campaña */
+
+export interface CampaignDebt { from: ISODate; to: ISODate; charged: Cents; paid: Cents; balance: Cents }
+export interface AccountCampaigns { type: PayerType; id: string; campaigns: CampaignDebt[]; charged: Cents; paid: Cents; balance: Cents }
+
+/**
+ * Separa la deuda de cada cuenta por campaña de 14 días.
+ * Un pago marcado en Cobrar va a su campaña; los demás pagos van a la campaña más antigua con deuda.
+ * Lo que sobra queda como saldo a favor en la última campaña. La suma da siempre el saldo total.
+ */
+export function debtByCampaign(charges: Charge[], payments: Payment[], anchor: ISODate): AccountCampaigns[] {
+  const acc = new Map<string, { type: PayerType; id: string; camps: Map<ISODate, CampaignDebt>; loose: Payment[] }>()
+  const get = (type: PayerType, id: string) => {
+    const k = `${type}:${id}`
+    let a = acc.get(k)
+    if (!a) acc.set(k, (a = { type, id, camps: new Map(), loose: [] }))
+    return a
+  }
+  const camp = (a: ReturnType<typeof get>, date: ISODate) => {
+    const p = fortnight14(date, anchor)
+    let c = a.camps.get(p.from)
+    if (!c) a.camps.set(p.from, (c = { from: p.from, to: p.to, charged: 0, paid: 0, balance: 0 }))
+    return c
+  }
+  for (const c of charges) if (c.status === 'vigente') camp(get(c.payerType, c.payerId), c.date).charged += c.amount
+  for (const p of payments) {
+    if (p.status !== 'vigente') continue
+    const a = get(p.accountType, p.accountId)
+    if (p.cobro) camp(a, p.cobro.from).paid += p.amount
+    else a.loose.push(p)
+  }
+  return [...acc.values()].map((a) => {
+    const list = [...a.camps.values()].sort((x, y) => x.from.localeCompare(y.from))
+    // un pago de más marcado en Cobrar pasa a la siguiente campaña con deuda
+    let extra = a.loose.reduce((s, p) => s + p.amount, 0)
+    for (const c of list) { const over = c.paid - c.charged; if (over > 0) { c.paid -= over; extra += over } }
+    for (const c of list) {
+      const owe = c.charged - c.paid
+      if (owe > 0 && extra > 0) { const take = Math.min(owe, extra); c.paid += take; extra -= take }
+    }
+    if (extra > 0) {
+      if (!list.length) list.push({ ...fortnight14(a.loose[0]?.date ?? today(), anchor), charged: 0, paid: 0, balance: 0 })
+      list[list.length - 1].paid += extra
+    }
+    for (const c of list) c.balance = c.charged - c.paid
+    const charged = list.reduce((s, c) => s + c.charged, 0)
+    const paid = list.reduce((s, c) => s + c.paid, 0)
+    return { type: a.type, id: a.id, campaigns: list, charged, paid, balance: charged - paid }
   })
 }

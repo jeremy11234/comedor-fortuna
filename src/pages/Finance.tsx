@@ -1,13 +1,13 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Download, Lock, Plus, Printer, Unlock } from 'lucide-react'
+import { ChevronDown, Download, Lock, Plus, Printer, Unlock } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useUser } from '../auth'
-import { usePeriod } from '../components/PeriodPicker'
+import { useAnchor, usePeriod } from '../components/PeriodPicker'
 import { Badge, Button, Card, DataTable, Field, Input, Modal, Money, PageHeader, Select, Stat, useToast, Loading } from '../components/ui'
 import { db, type PayerType, type Payment, type Settlement, type SettlementTotals } from '../db/schema'
 import { formatDate, formatDateTime, today } from '../lib/dates'
-import { approveSettlement, can, computeSettlement, registerPayment, reopenSettlement, voidPayment } from '../lib/engine'
+import { approveSettlement, can, debtByCampaign, computeSettlement, registerPayment, reopenSettlement, voidPayment } from '../lib/engine'
 import { downloadFile, fullName, sectorFilter, toCSV, useLookups, useSectorId, type Lookups } from '../lib/hooks'
 import { money, parseMoney } from '../lib/money'
 
@@ -131,62 +131,88 @@ export function Pending() {
   const L = useLookups()
   const nav = useNavigate()
   const sector = useSectorId()
+  const anchor = useAnchor()
   const data = useLiveQuery(async () => {
     const sf = await sectorFilter(sector)
-    const m = new Map<string, { type: PayerType; id: string; charged: number; paid: number; oldest: string }>()
-    for (const c of await db.charges.toArray()) {
-      if (c.status !== 'vigente' || !sf.charge(c)) continue
-      const k = `${c.payerType}:${c.payerId}`
-      const e = m.get(k) ?? { type: c.payerType, id: c.payerId, charged: 0, paid: 0, oldest: c.date }
-      e.charged += c.amount
-      if (c.date < e.oldest) e.oldest = c.date
-      m.set(k, e)
-    }
-    for (const p of await db.payments.toArray()) {
-      if (p.status !== 'vigente' || !sf.pay(p)) continue
-      const k = `${p.accountType}:${p.accountId}`
-      const e = m.get(k) ?? { type: p.accountType, id: p.accountId, charged: 0, paid: 0, oldest: p.date }
-      e.paid += p.amount
-      m.set(k, e)
-    }
-    return [...m.values()].map((e) => ({ ...e, balance: e.charged - e.paid })).filter((e) => e.balance !== 0).sort((a, b) => b.balance - a.balance)
-  }, [sector])
+    const charges = (await db.charges.toArray()).filter((c) => c.status === 'vigente' && sf.charge(c))
+    const pays = (await db.payments.toArray()).filter((p) => p.status === 'vigente' && sf.pay(p))
+    return debtByCampaign(charges, pays, anchor)
+  }, [sector, anchor])
   const [type, setType] = useState('')
   if (!L || !data) return <Loading />
-  const rows = data.filter((r) => !type || r.type === type)
-  const total = rows.filter((r) => r.balance > 0).reduce((s, r) => s + r.balance, 0)
-  const go = (r: (typeof rows)[number]) => nav(r.type === 'trabajador' ? `/trabajadores/${r.id}` : r.type === 'grupo' ? `/grupos/${r.id}` : `/empresas/${r.id}`)
-  const exportCSV = () => downloadFile(`cuentas-pendientes-${today()}.csv`, toCSV([['Tipo', 'Cuenta', 'Cargado', 'Pagado', 'Saldo'], ...rows.map((r) => [r.type, accountName(L, r.type, r.id), (r.charged / 100).toFixed(2), (r.paid / 100).toFixed(2), (r.balance / 100).toFixed(2)])]))
+  const accounts = data.filter((r) => (!type || r.type === type) && r.balance !== 0)
+  // campañas con deuda, la más reciente primero; cada una con sus cuentas
+  const camps = new Map<string, { from: string; to: string; rows: { type: PayerType; id: string; charged: number; paid: number; balance: number }[] }>()
+  for (const a of accounts)
+    for (const c of a.campaigns) {
+      if (c.balance === 0) continue
+      const e = camps.get(c.from) ?? { from: c.from, to: c.to, rows: [] }
+      e.rows.push({ type: a.type, id: a.id, charged: c.charged, paid: c.paid, balance: c.balance })
+      camps.set(c.from, e)
+    }
+  const list = [...camps.values()].sort((x, y) => y.from.localeCompare(x.from))
+  for (const c of list) c.rows.sort((x, y) => y.balance - x.balance)
+  const total = accounts.filter((r) => r.balance > 0).reduce((s, r) => s + r.balance, 0)
+  const credit = -accounts.filter((r) => r.balance < 0).reduce((s, r) => s + r.balance, 0)
+  const go = (r: { type: PayerType; id: string }) => nav(r.type === 'trabajador' ? `/trabajadores/${r.id}` : r.type === 'grupo' ? `/grupos/${r.id}` : `/empresas/${r.id}`)
+  const range = (c: { from: string; to: string }) => `${formatDate(c.from)} al ${formatDate(c.to)}`
+  const exportCSV = () =>
+    downloadFile(
+      `cuentas-pendientes-${today()}.csv`,
+      toCSV([['Campaña desde', 'Campaña hasta', 'Tipo', 'Cuenta', 'Cargado', 'Pagado', 'Debe'], ...list.flatMap((c) => c.rows.map((r) => [c.from, c.to, TYPE_LABEL[r.type], accountName(L, r.type, r.id), (r.charged / 100).toFixed(2), (r.paid / 100).toFixed(2), (r.balance / 100).toFixed(2)]))]),
+    )
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader title="Cuentas pendientes" subtitle="Saldo de cada responsable de pago: lo cargado menos lo pagado." actions={<Button variant="secondary" onClick={exportCSV}><Download size={16} /> Exportar</Button>} />
+      <PageHeader title="Cuentas pendientes" subtitle="Lo que falta cobrar, separado por campaña de 14 días." actions={<Button variant="secondary" onClick={exportCSV}><Download size={16} /> Exportar</Button>} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Total por cobrar" value={<Money value={total} />} tone={total > 0 ? 'bad' : 'ok'} />
-        <Stat label="Cuentas con deuda" value={rows.filter((r) => r.balance > 0).length} />
-        <Stat label="Saldos a favor" value={<Money value={-rows.filter((r) => r.balance < 0).reduce((s, r) => s + r.balance, 0)} />} tone="ok" sub="Anticipos o pagos de más" />
+        <Stat label="Campañas con deuda" value={list.filter((c) => c.rows.some((r) => r.balance > 0)).length} />
+        <Stat label="Cuentas con deuda" value={accounts.filter((r) => r.balance > 0).length} />
+        <Stat label="Saldos a favor" value={<Money value={credit} />} tone="ok" sub="Anticipos o pagos de más" />
       </div>
-      <Card>
-        <Select className="mb-3 sm:w-60" value={type} onChange={(e) => setType(e.target.value)} aria-label="Tipo">
-          <option value="">Todas las cuentas</option>
-          <option value="empresa">Empresas</option>
-          <option value="grupo">Contratas y grupos</option>
-          <option value="trabajador">Trabajadores</option>
-        </Select>
-        <DataTable
-          rows={rows}
-          rowKey={(r) => `${r.type}:${r.id}`}
-          onRowClick={go}
-          empty="No hay cuentas pendientes."
-          columns={[
-            { key: 'n', header: 'Cuenta', primary: true, render: (r) => <span className="font-medium">{accountName(L, r.type, r.id)}</span> },
-            { key: 't', header: 'Tipo', render: (r) => <Badge>{TYPE_LABEL[r.type]}</Badge> },
-            { key: 'o', header: 'Consumo más antiguo', wideOnly: true, render: (r) => formatDate(r.oldest) },
-            { key: 'c', header: 'Cargado', align: 'right', render: (r) => <Money value={r.charged} /> },
-            { key: 'p', header: 'Pagado', align: 'right', render: (r) => <Money value={r.paid} /> },
-            { key: 'b', header: 'Saldo', align: 'right', primary: true, render: (r) => <Money value={r.balance} tone="debt" /> },
-          ]}
-        />
-      </Card>
+      <Select className="sm:w-60" value={type} onChange={(e) => setType(e.target.value)} aria-label="Tipo">
+        <option value="">Todas las cuentas</option>
+        <option value="empresa">Minera</option>
+        <option value="grupo">Contratas</option>
+        <option value="trabajador">Personas</option>
+      </Select>
+      {list.length === 0 && <Card><p className="text-sm text-muted">No hay cuentas pendientes.</p></Card>}
+      {list.map((c, i) => {
+        const owe = c.rows.filter((r) => r.balance > 0).reduce((s, r) => s + r.balance, 0)
+        return (
+          <details key={c.from} open={i === 0} className="elev group rounded-2xl bg-surface">
+            <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 p-4">
+              <span className="min-w-0">
+                <span className="block text-xs font-semibold uppercase tracking-wider text-muted">Campaña</span>
+                <span className="block text-base font-bold tnum sm:text-lg">{range(c)}</span>
+                <span className="block text-xs text-muted">{c.rows.filter((r) => r.balance > 0).length} cuentas con deuda</span>
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="text-right">
+                  <span className="block text-xs text-muted">Debe</span>
+                  <span className="block text-lg font-bold"><Money value={owe} tone="debt" /></span>
+                </span>
+                <ChevronDown size={20} className="text-muted transition-transform group-open:rotate-180" />
+              </span>
+            </summary>
+            <div className="border-t border-line p-3">
+              <DataTable
+                rows={c.rows}
+                rowKey={(r) => `${r.type}:${r.id}`}
+                onRowClick={go}
+                empty="Sin deuda en esta campaña."
+                columns={[
+                  { key: 'n', header: 'Cuenta', primary: true, render: (r) => <span className="font-medium">{accountName(L, r.type, r.id)}</span> },
+                  { key: 't', header: 'Tipo', render: (r) => <Badge>{TYPE_LABEL[r.type]}</Badge> },
+                  { key: 'c', header: 'Cargado', align: 'right', render: (r) => <Money value={r.charged} /> },
+                  { key: 'p', header: 'Pagado', align: 'right', render: (r) => <Money value={r.paid} /> },
+                  { key: 'b', header: 'Debe', align: 'right', primary: true, render: (r) => (r.balance < 0 ? <span className="text-ok">A favor <Money value={-r.balance} /></span> : <Money value={r.balance} tone="debt" />) },
+                ]}
+              />
+            </div>
+          </details>
+        )
+      })}
     </div>
   )
 }

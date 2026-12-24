@@ -5,7 +5,7 @@ import { useUser } from '../auth'
 import { usePeriod } from '../components/PeriodPicker'
 import { Badge, Button, Card, DataTable, Field, Input, Modal, Money, PageHeader, Select, useToast, Loading } from '../components/ui'
 import { db, type Consumption, type Role, type User } from '../db/schema'
-import { DEFAULT_ANCHOR, formatDate, formatDateTime, today } from '../lib/dates'
+import { sectorAnchor, formatDate, formatDateTime, today } from '../lib/dates'
 import { ExcelImportButtons, ExcelImportReport } from '../components/ExcelImport'
 import { CloudCard } from '../components/CloudGate'
 import { CLOUD_ENABLED } from '../lib/cloud'
@@ -148,6 +148,7 @@ export function Settings() {
   const [resetOpen, setResetOpen] = useState(false)
   const [name, setName] = useState<string | null>(null)
   const [anchor, setAnchor] = useState<string | null>(null)
+  const sectorId = useSectorId()
   if (!L || !prices || !settings || !audit || !users) return <Loading />
   const get = (k: string) => settings.find((s) => s.key === k)?.value
   const backup = async () => {
@@ -233,10 +234,10 @@ export function Settings() {
             <Button variant="secondary" disabled={name === null} onClick={() => db.settings.put({ key: 'comedorName', value: name }).then(() => { setName(null); toast.ok('Guardado.') })}>Guardar</Button>
           </div>
           <div className="mt-4 flex flex-wrap items-end gap-2">
-            <Field label="Primer día de los periodos de 14 días" hint="Un lunes con el que empezó un periodo. Ej.: 09/11/2026 → 09/11–22/11, 23/11–06/12…">
-              <Input type="date" className="w-56" value={anchor ?? String(get('periodAnchor') ?? DEFAULT_ANCHOR)} onChange={(e) => setAnchor(e.target.value)} />
+            <Field label={`Primer día de las campañas de 14 días (${L.company(sectorId)?.name.replace(/^Minera\s+/i, '') ?? 'sector'})`} hint="Un lunes con el que empezó una campaña. Ej.: 09/11/2026 → 09/11–22/11, 23/11–06/12… Cada sector tiene el suyo.">
+              <Input type="date" className="w-56" value={anchor ?? sectorAnchor(L.allCompanies.find((c) => c.id === sectorId), get)} onChange={(e) => setAnchor(e.target.value)} />
             </Field>
-            <Button variant="secondary" disabled={!anchor} onClick={() => db.settings.put({ key: 'periodAnchor', value: anchor }).then(() => { setAnchor(null); toast.ok('Guardado.') })}>Guardar</Button>
+            <Button variant="secondary" disabled={!anchor} onClick={() => db.settings.put({ key: `periodAnchor:${sectorId}`, value: anchor }).then(() => { setAnchor(null); toast.ok('Guardado.') })}>Guardar</Button>
           </div>
         </Card>
       )}

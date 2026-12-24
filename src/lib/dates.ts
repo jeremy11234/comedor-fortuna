@@ -86,6 +86,17 @@ export function formatDateTime(iso: string): string {
 }
 
 export const DEFAULT_ANCHOR = '2026-11-09'
+/** Primer lunes de campaña de Fortuna Cortada, según sus Excel (10/08–23/08/2026). */
+export const CORTADA_ANCHOR = '2026-08-10'
+
+/** Inicio de las campañas de 14 días del sector: el guardado para ese sector, o el que dicen sus Excel. */
+export function sectorAnchor(sector: { id: string; name: string } | undefined, get: (key: string) => unknown): ISODate {
+  const own = sector && get(`periodAnchor:${sector.id}`)
+  if (typeof own === 'string' && own) return own
+  if (sector && /cortada/i.test(sector.name)) return CORTADA_ANCHOR
+  const general = get('periodAnchor')
+  return typeof general === 'string' && general ? general : DEFAULT_ANCHOR
+}
 
 function daysBetween(a: ISODate, b: ISODate) {
   return Math.round((parseISO(b).getTime() - parseISO(a).getTime()) / 86_400_000)

@@ -364,3 +364,22 @@ describe('Cobrar: marcar quién pagó', () => {
     expect((await accountView(db, 'trabajador', d.luis.id)).balance).toBe(2 * one)
   })
 })
+
+describe('Deuda por campaña', () => {
+  it('separa por campaña de 14 días y los pagos van a su campaña o a la más antigua', async () => {
+    const { debtByCampaign } = await import('./engine')
+    const ch = (date: string, amount: number) => ({ id: date + amount, consumptionId: 'x', payerType: 'trabajador', payerId: 'w', amount, date, status: 'vigente' }) as never
+    const pay = (amount: number, cobro?: { from: string; to: string }) => ({ id: 'p' + amount + (cobro?.from ?? ''), date: '2026-12-20', amount, accountType: 'trabajador', accountId: 'w', status: 'vigente', ...(cobro ? { cobro: { workerId: 'w', groupId: 'g', ...cobro } } : {}) }) as never
+    const [a] = debtByCampaign(
+      [ch('2026-11-10', 4500), ch('2026-11-24', 4500), ch('2026-12-08', 4500)],
+      [pay(4500, { from: '2026-12-07', to: '2026-12-20' }), pay(1000)],
+      '2026-11-09',
+    )
+    expect(a.campaigns.map((c) => [c.from, c.to, c.balance])).toEqual([
+      ['2026-11-09', '2026-11-22', 3500],
+      ['2026-11-23', '2026-12-06', 4500],
+      ['2026-12-07', '2026-12-20', 0],
+    ])
+    expect(a.balance).toBe(8000)
+  })
+})

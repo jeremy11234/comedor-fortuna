@@ -1,14 +1,20 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useState } from 'react'
 import { db } from '../db/schema'
-import { addDays, currentQuincena, DEFAULT_ANCHOR, formatDate, fortnight14, parseISO, today, toISODate, week, type Period } from '../lib/dates'
+import { useSectorId } from '../lib/hooks'
+import { addDays, currentQuincena, DEFAULT_ANCHOR, sectorAnchor, formatDate, fortnight14, parseISO, today, toISODate, week, type Period } from '../lib/dates'
 import type { ISODate } from '../db/schema'
 import { Field, Input, Select } from './ui'
 
 export type PeriodKind = 'dia' | 'semana' | 'c14' | 'quincena' | 'mes' | 'rango'
 
+/** Inicio de las campañas de 14 días del sector elegido (cada sector tiene sus fechas). */
 export function useAnchor(): string {
-  return (useLiveQuery(() => db.settings.get('periodAnchor'))?.value as string | undefined) ?? DEFAULT_ANCHOR
+  const sector = useSectorId()
+  return useLiveQuery(async () => {
+    const [company, settings] = await Promise.all([db.companies.get(sector), db.settings.toArray()])
+    return sectorAnchor(company, (k) => settings.find((x) => x.key === k)?.value)
+  }, [sector]) ?? DEFAULT_ANCHOR
 }
 
 const LENGTH: Record<'semana' | 'c14' | 'quincena', number> = { semana: 7, c14: 14, quincena: 15 }
