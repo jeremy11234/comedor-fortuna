@@ -146,13 +146,14 @@ export function Grid() {
                           <button
                             disabled={!ok}
                             onClick={() => setCell({ w, date: d })}
-                            title={ok ? cs.map((c) => L.meal(c.mealTypeId)?.name).join(', ') || mk?.code || 'Sin registro' : 'Día futuro, fuera de servicio o de otro grupo'}
+                            title={ok ? [cs.map((c) => L.meal(c.mealTypeId)?.name).join(', '), mk?.code].filter(Boolean).join(' · ') || 'Sin registro' : 'Día futuro, fuera de servicio o de otro grupo'}
                             className={cx(
                               'num h-10 w-10 rounded-md border text-sm font-semibold',
-                              !ok ? 'border-transparent bg-bg text-muted/40' : mk ? 'border-warn/40 bg-warn/10 text-warn' : n >= 3 ? 'border-ok/40 bg-ok/15 text-ok' : n > 0 ? 'border-primary/40 bg-primary/10 text-primary' : 'border-line hover:border-primary',
+                              !ok ? 'border-transparent bg-bg text-muted/40' : mk && !n ? 'border-warn/40 bg-warn/10 text-warn' : n >= 3 ? 'border-ok/40 bg-ok/15 text-ok' : n > 0 ? 'border-primary/40 bg-primary/10 text-primary' : 'border-line hover:border-primary',
                             )}
                           >
-                            {!ok ? '·' : mk ? mk.code : n || ''}
+                            {/* Si ese día tiene comidas se muestra cuántas, aunque tenga marca: así se saca la cuenta fácil */}
+                            {!ok ? '·' : n || mk?.code || ''}
                           </button>
                         </td>
                       )
