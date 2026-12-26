@@ -32,8 +32,35 @@ export function __useTestClient(c: unknown) {
 export function cloud(): SupabaseClient {
   if (client) return client
   if (!CLOUD_ENABLED) throw new Error('La conexión en línea no está configurada.')
-  client ??= createClient(URL_!, KEY_!, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fortuna-cloud-auth' } })
+  client ??= createClient(URL_!, KEY_!, {
+    auth: { persistSession: true, autoRefreshToken: true, storageKey: AUTH_KEY },
+    global: { fetch: fetchWithTimeout },
+  })
   return client
+}
+
+const AUTH_KEY = 'fortuna-cloud-auth'
+/** Este equipo ya entró alguna vez y no ha salido (aunque ahora no haya internet para renovar la sesión). */
+export const hasStoredSession = () => !!localStorage.getItem(AUTH_KEY)
+
+/** Con mala señal un pedido puede quedar colgado para siempre y frenar los envíos: se corta y se reintenta después. */
+const fetchWithTimeout: typeof fetch = async (input, init) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+  const ctl = new AbortController()
+  const stop = () => ctl.abort()
+  if (init?.signal?.aborted) stop()
+  init?.signal?.addEventListener('abort', stop)
+  // las copias diarias pesan varios MB: se les da más tiempo
+  const t = setTimeout(stop, url.includes('/storage/') ? 300_000 : 45_000)
+  try {
+    const res = await fetch(input, { ...init, signal: ctl.signal })
+    // el tiempo también cuenta mientras baja el contenido
+    const body = res.status === 204 || res.status === 304 || init?.method === 'HEAD' ? null : await res.blob()
+    return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers })
+  } finally {
+    clearTimeout(t)
+    init?.signal?.removeEventListener('abort', stop)
+  }
 }
 
 /** Tablas que se comparten entre equipos. La auditoría queda en cada equipo. */
@@ -61,10 +88,30 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null
 function savePending() {
   // se guarda enseguida (el equipo puede apagarse); varias escrituras seguidas se juntan
   if (saveTimer) return
-  saveTimer = setTimeout(() => {
-    saveTimer = null
-    localStorage.setItem(PENDING, JSON.stringify(pending))
-  }, 50)
+  saveTimer = setTimeout(flushPending, 50)
+}
+function flushPending() {
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = null
+  localStorage.setItem(PENDING, JSON.stringify(pending))
+}
+/** Número del último cambio de cada registro: si cambia mientras se envía, se vuelve a enviar. */
+const stamps = new Map<string, number>()
+let stamp = 0
+function markPending(table: SyncedTable, id: string, v: 1 | 0) {
+  const k = `${table}|${id}`
+  pending[k] = v
+  stamps.set(k, ++stamp)
+  savePending()
+}
+/** Quita de pendientes lo ya enviado, salvo lo que cambió mientras se enviaba. */
+function clearSent(sent: [key: string, stamp: number | undefined][]) {
+  for (const [k, n] of sent) {
+    if (stamps.get(k) !== n) continue
+    delete pending[k]
+    stamps.delete(k)
+  }
+  savePending()
 }
 export const pendingCount = () => Object.keys(pending).length
 
@@ -79,8 +126,7 @@ export function trackChanges(d: ComedorDB = db) {
     const mark = (id: string, v: 1 | 0, tx?: Transaction) => {
       if (isRemote(tx)) return
       if (t === 'settings' && LOCAL_SETTINGS.has(id)) return
-      pending[`${t}|${id}`] = v
-      savePending()
+      markPending(t, id, v)
       scheduleSync()
     }
     table.hook('creating', function (key, obj, tx) {
@@ -195,21 +241,25 @@ export function syncNow(): Promise<void> {
     try {
       do {
         again = false
-        const session = await getSession()
-        if (!session) return setState({ status: 'sin-sesion' })
         if (!navigator.onLine) return setState({ status: 'sin-internet' })
+        const session = await getSession()
+        // si la sesión sigue guardada, solo faltó señal para renovarla: no hay que volver a entrar
+        if (!session) return setState({ status: hasStoredSession() ? 'sin-internet' : 'sin-sesion' })
         setState({ status: 'sincronizando' })
         await push()
         await pull()
       } while (again)
       setState({ status: 'al-dia', at: new Date().toISOString(), error: undefined })
     } catch (e) {
-      const offline = !navigator.onLine || /fetch|network/i.test(String((e as Error)?.message ?? e))
+      const offline = !navigator.onLine || /fetch|network|abort|load failed/i.test(String((e as Error)?.message ?? e))
       setState({ status: offline ? 'sin-internet' : 'error', error: offline ? undefined : String((e as Error)?.message ?? e) })
-    } finally {
-      running = null
     }
-  })()
+  })().finally(() => {
+    // aquí y no dentro: sin internet termina al instante y quedaría marcado como "corriendo" para siempre
+    running = null
+    // quedó algo por enviar y hay señal: se reintenta pronto, sin esperar al minuto
+    if (pendingCount() && navigator.onLine && (state.status === 'sin-internet' || state.status === 'error')) scheduleSync(15_000)
+  })
   return running
 }
 
@@ -226,35 +276,111 @@ async function push() {
     ;(pending[k] ? e.put : e.del).push(id)
     byTable.set(t as SyncedTable, e)
   }
-  for (const [t, { put, del }] of byTable) {
-    for (let i = 0; i < put.length; i += CHUNK) {
-      const ids = put.slice(i, i + CHUNK)
-      const rows = (await db.table(t).bulkGet(ids)) as (Record<string, unknown> | undefined)[]
-      const payload = ids.map((id, j) => (rows[j] ? { tbl: t, id, data: rows[j], deleted: false } : { tbl: t, id, data: null, deleted: true }))
-      const { error } = await cloud().from('records').upsert(payload, { onConflict: 'tbl,id' })
-      if (error) throw new Error(error.message)
-      for (const id of ids) delete pending[`${t}|${id}`]
-      savePending()
-      setState({})
-    }
+  const send = async (rows: { tbl: string; id: string; data: unknown; deleted: boolean }[]) => {
+    if (!rows.length) return
+    const { error } = await cloud().from('records').upsert(rows, { onConflict: 'tbl,id' })
+    if (error) throw new Error(error.message)
+  }
+  const stamped = (t: string, ids: string[]) => ids.map((id) => [`${t}|${id}`, stamps.get(`${t}|${id}`)] as [string, number | undefined])
+  // primero los borrados: así una marca cambiada (borrar + crear) llega en orden a los otros equipos
+  for (const [t, { del }] of byTable) {
     for (let i = 0; i < del.length; i += CHUNK) {
       const ids = del.slice(i, i + CHUNK)
-      const { error } = await cloud().from('records').upsert(ids.map((id) => ({ tbl: t, id, data: null, deleted: true })), { onConflict: 'tbl,id' })
-      if (error) throw new Error(error.message)
-      for (const id of ids) delete pending[`${t}|${id}`]
-      savePending()
+      const sent = stamped(t, ids)
+      await send(ids.map((id) => ({ tbl: t, id, data: null, deleted: true })))
+      clearSent(sent)
       setState({})
     }
   }
+  for (const [t, { put }] of byTable) {
+    for (let i = 0; i < put.length; i += CHUNK) {
+      const ids = put.slice(i, i + CHUNK)
+      const sent = stamped(t, ids)
+      const rows = (await db.table(t).bulkGet(ids)) as (Record<string, unknown> | undefined)[]
+      // si el registro no está en el equipo (no llegó a guardarse) no se envía nada: nunca se borra de la base por eso
+      await send(ids.flatMap((id, j) => (rows[j] ? [{ tbl: t, id, data: rows[j], deleted: false }] : [])))
+      clearSent(sent)
+      setState({})
+    }
+  }
+}
+
+/* Reglas de "no repetido" de cada tabla del equipo (ver schema.ts). */
+type Data = Record<string, unknown>
+const UNIQUE: Partial<Record<SyncedTable, { index: string; fields: string[] }>> = {
+  marks: { index: '[workerId+date]', fields: ['workerId', 'date'] },
+  workers: { index: 'docNumber', fields: ['docNumber'] },
+  payments: { index: '[method+reference]', fields: ['method', 'reference'] },
+  settlements: { index: 'number', fields: ['number'] },
+  users: { index: 'username', fields: ['username'] },
+}
+type Fix = { table: SyncedTable; id: string; v: 1 | 0 }
+
+/**
+ * Dos equipos sin señal pueden crear el mismo dato (la misma marca, el mismo DNI…). El navegador no deja
+ * guardar los dos y antes el equipo dejaba de recibir. Aquí se resuelve igual en todos los equipos:
+ * - marcas del día: queda la más nueva;
+ * - lo demás (personas, pagos, liquidaciones, usuarios): se conservan los dos y el más nuevo se
+ *   distingue con "repetido", para que alguien lo revise. Nunca se pierde un registro con dinero.
+ */
+async function putUnique(t: SyncedTable, rule: { index: string; fields: string[] }, incoming: Data[]): Promise<Fix[]> {
+  const table = db.table(t)
+  const fixes: Fix[] = []
+  const valueOf = (r: Data) => (rule.fields.length === 1 ? r[rule.fields[0]] : rule.fields.map((f) => r[f]))
+  const usable = (r: Data) => rule.fields.every((f) => r[f] !== undefined && r[f] !== null)
+  const newer = (a: Data, b: Data) => {
+    const x = `${String(a.createdAt ?? '')}|${String(a.id)}`
+    return x > `${String(b.createdAt ?? '')}|${String(b.id)}`
+  }
+  // las versiones anteriores de lo que llega ya no cuentan
+  await table.bulkDelete(incoming.map((r) => String(r.id)))
+  const values = incoming.filter(usable).map(valueOf)
+  const local = values.length ? ((await table.where(rule.index).anyOf(values as string[]).toArray()) as Data[]) : []
+  const taken = new Map<string, Data>(local.map((r) => [JSON.stringify(valueOf(r)), r]))
+  const out = new Map<string, Data>()
+  let top = 0
+  if (t === 'settlements') top = Number(((await table.orderBy('number').last()) as Data | undefined)?.number ?? 0)
+  for (const r of incoming) top = t === 'settlements' ? Math.max(top, Number(r.number)) : top
+  for (const row of incoming) {
+    if (!usable(row)) { out.set(String(row.id), row); continue }
+    const key = JSON.stringify(valueOf(row))
+    const other = taken.get(key)
+    if (!other) { taken.set(key, row); out.set(String(row.id), row); continue }
+    const [first, last] = newer(row, other) ? [other, row] : [row, other]
+    const keep = t === 'marks' ? last : first
+    const lose = t === 'marks' ? first : last
+    taken.set(key, keep)
+    out.set(String(keep.id), keep)
+    if (t === 'marks') {
+      out.delete(String(lose.id))
+      await table.delete(String(lose.id))
+      fixes.push({ table: t, id: String(lose.id), v: 0 })
+    } else {
+      const tag = String(lose.id).slice(0, 8)
+      const f = rule.fields[rule.fields.length - 1]
+      out.set(String(lose.id), { ...lose, [f]: t === 'settlements' ? ++top : `${String(lose[f])}-repetido-${tag}` })
+      fixes.push({ table: t, id: String(lose.id), v: 1 })
+    }
+  }
+  await table.bulkDelete([...out.keys()])
+  await table.bulkPut([...out.values()])
+  return fixes
 }
 
 async function pull(onProgress?: (n: number) => void) {
   let last = Number(localStorage.getItem(LAST_SEQ) || 0)
   let total = 0
   for (;;) {
-    const { data, error } = await cloud().from('records').select('tbl,id,data,deleted,seq').gt('seq', last).order('seq').limit(1000)
-    if (error) throw new Error(error.message)
-    if (!data?.length) break
+    let data: { tbl: string; id: string; data: Data | null; deleted: boolean; seq: number }[] = []
+    for (let tries = 1; ; tries++) {
+      const res = await cloud().from('records').select('tbl,id,data,deleted,seq').gt('seq', last).order('seq').limit(1000)
+      if (!res.error) { data = (res.data ?? []) as typeof data; break }
+      // un corte breve de señal no obliga a empezar de nuevo
+      if (tries >= 3) throw new Error(res.error.message)
+      await new Promise((ok) => setTimeout(ok, 1500 * tries))
+    }
+    if (!data.length) break
+    const fixes: Fix[] = []
     const tables = [...new Set(data.map((r) => r.tbl as SyncedTable))].filter((t) => (SYNCED as readonly string[]).includes(t))
     await db.transaction('rw', tables.map((t) => db.table(t)), async (tx) => {
       ;(tx as unknown as Record<string, unknown>)[REMOTE] = true
@@ -262,12 +388,18 @@ async function pull(onProgress?: (n: number) => void) {
         const rows = data.filter((r) => r.tbl === t)
         // si este equipo tiene un cambio sin enviar del mismo registro, gana el de este equipo
         const mine = (id: string) => `${t}|${id}` in pending
-        const puts = rows.filter((r) => !r.deleted && r.data && !mine(r.id)).map((r) => r.data)
-        const dels = rows.filter((r) => r.deleted && !mine(r.id)).map((r) => (t === 'settings' ? r.id : r.id))
-        if (puts.length) await db.table(t).bulkPut(puts)
+        const puts = rows.flatMap((r) => (!r.deleted && r.data && !mine(r.id) ? [r.data] : []))
+        const dels = rows.filter((r) => r.deleted && !mine(r.id)).map((r) => r.id)
+        // los borrados van primero: una marca cambiada llega como borrar + crear
         if (dels.length) await db.table(t).bulkDelete(dels)
+        const rule = UNIQUE[t]
+        if (puts.length && rule) fixes.push(...(await putUnique(t, rule, puts)))
+        else if (puts.length) await db.table(t).bulkPut(puts)
       }
     })
+    // lo que se arregló por estar repetido se envía a los demás equipos
+    for (const f of fixes) markPending(f.table, f.id, f.v)
+    if (fixes.length) scheduleSync()
     last = Number(data[data.length - 1].seq)
     localStorage.setItem(LAST_SEQ, String(last))
     total += data.length
@@ -280,6 +412,8 @@ async function pull(onProgress?: (n: number) => void) {
 
 const FIRST = 'fortuna-cloud-ready'
 export const deviceReady = () => !!localStorage.getItem(FIRST)
+/** El navegador borró los datos del equipo (pasa si falta espacio): hay que bajarlos otra vez, no trabajar en vacío. */
+export const localDataLost = async () => (await db.workers.count()) === 0
 
 /**
  * La primera vez que un equipo entra:
@@ -372,8 +506,12 @@ export async function readSeedFile(file: File): Promise<SeedRow[]> {
 }
 
 /** Al volver la señal o al volver a la app, sincroniza. */
+let started = false
 export function startAutoSync() {
   if (!CLOUD_ENABLED) return
+  if (started) return scheduleSync(0)
+  started = true
+  window.addEventListener('pagehide', flushPending)
   window.addEventListener('online', () => scheduleSync(200))
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && scheduleSync(200))
   setInterval(() => scheduleSync(0), 60_000)
@@ -415,10 +553,15 @@ const limaDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima
  */
 export async function dailyBackup(force = false): Promise<'hecha' | 'ya-habia' | 'omitida'> {
   if (!CLOUD_ENABLED || typeof CompressionStream === 'undefined') return 'omitida'
-  if (pendingCount() > 0) await push() // la copia lleva lo último de este equipo
   const day = limaDay()
   const list = await listBackups()
   if (!force && list.some((b) => b.date === day)) return 'ya-habia'
+  // la copia lleva lo último de todos los equipos: si no se pudo poner al día, se intenta más tarde
+  await syncNow()
+  if (state.status !== 'al-dia') {
+    if (force) throw new Error('No se pudo poner al día este equipo. Revisa el internet e inténtalo otra vez.')
+    return 'omitida'
+  }
   const rows = await localRows()
   if (!rows.some((r) => r.tbl === 'consumptions')) return 'omitida' // equipo vacío: no pisar una copia buena
   const blob = await gzip(JSON.stringify(rows))

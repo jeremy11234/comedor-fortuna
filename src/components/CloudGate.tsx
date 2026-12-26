@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Eye, EyeOff, LogIn, Upload } from 'lucide-react'
 import { db } from '../db/schema'
 import { useEffect, useState, type ReactNode } from 'react'
-import { CLOUD_ENABLED, createCloudUser, deviceReady, firstSync, getSession, onSyncState, pendingCount, signInCloud, signOutCloud, startAutoSync, syncNow, syncState, uploadAll, localRows, readSeedFile, listBackups, dailyBackup, downloadBackup, restoreBackup, type CloudBackup } from '../lib/cloud'
+import { CLOUD_ENABLED, createCloudUser, deviceReady, firstSync, hasStoredSession, localDataLost, getSession, onSyncState, pendingCount, signInCloud, signOutCloud, startAutoSync, syncNow, syncState, uploadAll, localRows, readSeedFile, listBackups, dailyBackup, downloadBackup, restoreBackup, type CloudBackup } from '../lib/cloud'
 import { Button, Field, Input } from './ui'
 
 /**
@@ -15,7 +15,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
   const [error, setError] = useState('')
 
   async function afterLogin() {
-    if (!deviceReady()) {
+    if (!deviceReady() || (await localDataLost())) {
       setPhase('sincronizando')
       setProgress('Preparando este equipo…')
       try {
@@ -32,16 +32,30 @@ export function CloudGate({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!CLOUD_ENABLED) return
-    getSession()
-      .then((s) => (s ? afterLogin() : setPhase('entrar')))
-      .catch(() => {
-        // sin internet: si este equipo ya tenía sesión y datos, sigue trabajando con su copia
-        if (deviceReady() && localStorage.getItem('fortuna-cloud-auth')) {
-          startAutoSync()
-          setPhase('listo')
-        } else setPhase('entrar')
-      })
+    ;(async () => {
+      // este equipo ya tenía sesión y datos: abre enseguida, con o sin internet, y se pone al día por detrás
+      if (deviceReady() && hasStoredSession() && !(await localDataLost())) {
+        startAutoSync()
+        return setPhase('listo')
+      }
+      const s = await getSession().catch(() => null)
+      if (s) await afterLogin()
+      else setPhase('entrar')
+    })().catch((e) => {
+      setError(`No se pudo abrir: ${(e as Error).message}`)
+      setPhase('entrar')
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // la sesión terminó de verdad (por ejemplo, cambió la contraseña): se pide entrar otra vez; lo pendiente no se pierde
+  useEffect(() => {
+    const off = onSyncState((s) => {
+      if (s.status !== 'sin-sesion' || hasStoredSession()) return
+      setError('La sesión terminó. Entra otra vez: lo que marcaste sigue guardado en este equipo.')
+      setPhase((p) => (p === 'listo' ? 'entrar' : p))
+    })
+    return () => { off() }
   }, [])
 
   if (phase === 'listo') return <>{children}</>

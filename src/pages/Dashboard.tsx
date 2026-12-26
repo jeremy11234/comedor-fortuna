@@ -8,6 +8,7 @@ import { db } from '../db/schema'
 import { addDays, formatDateTime, fortnight14, month, parseISO, today } from '../lib/dates'
 import { useAnchor, usePeriod } from '../components/PeriodPicker'
 import { ChevronLeft, ChevronRight, Coffee, Moon, Soup } from 'lucide-react'
+import { CLOUD_ENABLED } from '../lib/cloud'
 import { can } from '../lib/engine'
 import { fullName, sectorFilter, useLookups, useSectorId } from '../lib/hooks'
 
@@ -92,7 +93,8 @@ export function Dashboard() {
   const withoutRule = L.companies.filter((c) => c.active && !data.payerRules.some((r) => r.active && r.scope === 'empresa' && r.scopeId === c.id) && !data.payerRules.some((r) => r.active && r.scope === 'general'))
   if (withoutRule.length) alerts.push(`${withoutRule.length} empresa(s) sin responsable de pago configurado: ${withoutRule.map((c) => c.name).join(', ')}. No se podrán registrar consumos de sus trabajadores.`)
   const days = data.lastBackup ? Math.floor((Date.now() - new Date(data.lastBackup).getTime()) / 86_400_000) : null
-  if (data.cons.length && (days === null || days >= 1)) alerts.push(days === null ? 'Aún no se ha hecho ninguna copia de seguridad. Los datos solo están en este equipo.' : `La última copia de seguridad fue hace ${days} día(s).`)
+  // con la base en línea la copia diaria se hace sola (Configuración > Conexión)
+  if (!CLOUD_ENABLED && data.cons.length && (days === null || days >= 1)) alerts.push(days === null ? 'Aún no se ha hecho ninguna copia de seguridad. Los datos solo están en este equipo.' : `La última copia de seguridad fue hace ${days} día(s).`)
 
   return (
     <div className="flex flex-col gap-4">

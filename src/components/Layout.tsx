@@ -236,7 +236,7 @@ export function Layout() {
           {L && <ProfileButton L={L} onOpen={() => setPicking(true)} />}
           <div className="ml-auto flex items-center gap-2">
             <SyncStatus />
-            <BackupStatus />
+            {!CLOUD_ENABLED && <BackupStatus />}
             <button aria-label={dark ? 'Modo claro' : 'Modo oscuro'} className="rounded-lg p-2 hover:bg-bg" onClick={() => setDark(!dark)}>
               {dark ? <Sun size={18} /> : <Moon size={18} />}
             </button>
