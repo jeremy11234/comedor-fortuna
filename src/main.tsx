@@ -8,6 +8,7 @@ import { db } from './db/schema'
 import './index.css'
 import { seedDefaults } from './lib/engine'
 import { trackChanges } from './lib/cloud'
+import { ErrorScreen } from './components/ErrorScreen'
 import { CloudGate } from './components/CloudGate'
 import { History, Reports, Settings, Users } from './pages/Admin'
 import { Dashboard } from './pages/Dashboard'
@@ -65,6 +66,7 @@ function App() {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
+    <ErrorScreen>
     <HashRouter>
       <ToastProvider>
         <CloudGate>
@@ -74,5 +76,6 @@ createRoot(document.getElementById('root')!).render(
         </CloudGate>
       </ToastProvider>
     </HashRouter>
+    </ErrorScreen>
   </StrictMode>,
 )

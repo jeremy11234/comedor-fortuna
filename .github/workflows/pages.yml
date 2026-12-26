@@ -21,6 +21,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx tsc -b
+      # si una prueba falla, no se publica y sigue en línea la versión anterior
+      - run: npx vitest run
       - run: npx vite build
         env:
           # dirección y clave PÚBLICA del proyecto (la clave publicable no da acceso sin iniciar sesión)

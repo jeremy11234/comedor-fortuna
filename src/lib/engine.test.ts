@@ -95,6 +95,17 @@ describe('sistema contable mixto', () => {
     expect(charges.reduce((s, c) => s + c.amount, 0)).toBe(1500)
   })
 
+  it('cambiar quién paga reparte otra vez lo ya marcado, y no toca lo que sigue igual', async () => {
+    await reg(d.juan.id, '2026-03-05', 'almuerzo')
+    await reg(d.luis.id, '2026-03-05', 'almuerzo')
+    const luis = (await db.charges.toArray()).find((c) => c.payerId === d.luis.id)!
+    await setPayerRule(db, admin, { scope: 'trabajador', scopeId: d.juan.id, mode: 'trabajador', from: '2000-01-01' })
+    expect((await accountView(db, 'trabajador', d.juan.id)).balance).toBe(1500)
+    expect((await accountView(db, 'empresa', d.abc.id)).balance).toBe(0)
+    expect(await db.charges.get(luis.id)).toEqual(luis)
+    expect(await db.charges.count()).toBe(2)
+  })
+
   it('regla por tipo de comida y por grupo tiene prioridad sobre la de empresa', async () => {
     await setPayerRule(db, admin, { scope: 'grupo', scopeId: d.mant.id, mealTypeId: 'cena', mode: 'trabajador', from: '2026-01-01' })
     await reg(d.juan.id, '2026-03-05', 'almuerzo')

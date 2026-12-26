@@ -302,7 +302,7 @@ export async function payerRuleFor(db: ComedorDB, mealTypeId: string, companyId:
 export async function setPayerRule(db: ComedorDB, user: User, data: { scope: 'general' | 'empresa' | 'grupo' | 'trabajador'; scopeId?: string | null; mealTypeId?: string | null; mode: PayerRule['mode']; companyShare?: Cents; from: ISODate }) {
   require(user, 'gestionarEmpresas')
   if (data.mode === 'mixto' && !(Number.isInteger(data.companyShare) && (data.companyShare ?? 0) > 0)) throw new BusinessError('validacion', 'En el pago mixto indica cuánto paga la empresa por cada comida.')
-  return db.transaction('rw', [db.payerRules, db.audit], async () => {
+  await db.transaction('rw', [db.payerRules, db.audit], async () => {
     const same = (await db.payerRules.toArray()).filter((r) => r.active && r.scope === data.scope && (r.scopeId ?? null) === (data.scopeId ?? null) && (r.mealTypeId ?? null) === (data.mealTypeId ?? null))
     for (const r of same) {
       if (r.from > data.from) throw new BusinessError('fecha', `Ya hay una regla desde el ${r.from}. Usa una fecha igual o posterior.`)
@@ -329,7 +329,8 @@ export async function clearPayerRule(db: ComedorDB, user: User, scope: 'grupo' |
 
 /**
  * Vuelve a repartir los cargos de los consumos desde una fecha según las reglas de pago vigentes.
- * No toca los consumos de periodos ya liquidados (cerrados).
+ * No toca los consumos de periodos ya liquidados (cerrados) ni los que ya están bien repartidos:
+ * así solo se envían a los otros equipos los que de verdad cambian.
  */
 export async function recomputeCharges(db: ComedorDB, from: ISODate = '0000-01-01'): Promise<number> {
   return db.transaction('rw', [db.consumptions, db.charges, db.payerRules, db.settlements], async () => {
@@ -337,17 +338,23 @@ export async function recomputeCharges(db: ComedorDB, from: ISODate = '0000-01-0
     const closed = (await db.settlements.where('status').equals('aprobada').toArray())
     const cons = (await db.consumptions.where('date').aboveOrEqual(from).toArray()).filter((c) => c.status === 'vigente')
     const ids: string[] = []
+    const old: string[] = []
     const fresh: Charge[] = []
+    const current = new Map<string, Charge[]>()
+    for (const x of await db.charges.where('date').aboveOrEqual(from).toArray()) current.set(x.consumptionId, [...(current.get(x.consumptionId) ?? []), x])
+    const sign = (xs: Charge[]) => xs.map((x) => `${x.payerType}|${x.payerId}|${x.amount}|${x.status}`).sort().join(';')
     for (const c of cons) {
       const locked = closed.some((s) => inRange(c.date, s.from, s.to) && (s.scopeType === 'todo' || (s.scopeType === 'empresa' && s.scopeId === c.companyId) || (s.scopeType === 'grupo' && s.scopeId === c.groupId) || (s.scopeType === 'trabajador' && s.scopeId === c.workerId)))
       if (locked) continue
       const r = payerRuleFromList(rules, c.mealTypeId, c.companyId, c.groupId, c.date, c.workerId)
       if (!r) continue
+      const before = current.get(c.id) ?? []
+      const after = splitCharges(r, c)
+      if (sign(before) === sign(after)) continue
       ids.push(c.id)
-      fresh.push(...splitCharges(r, c))
+      old.push(...before.map((x) => x.id))
+      fresh.push(...after)
     }
-    const set = new Set(ids)
-    const old = (await db.charges.where('date').aboveOrEqual(from).toArray()).filter((x) => set.has(x.consumptionId)).map((x) => x.id)
     await db.charges.bulkDelete(old)
     await db.charges.bulkAdd(fresh)
     return ids.length
