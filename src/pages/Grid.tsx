@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useUser } from '../auth'
 import { usePeriod } from '../components/PeriodPicker'
+import { CampaignPdfButton } from '../components/CampaignPdfButton'
 import { ScopeOptions } from '../components/ScopeSelect'
 import { sectorOfScope, useSector } from '../components/Sector'
 import { Button, Card, Field, Modal, PageHeader, Select, cx, useToast, Loading } from '../components/ui'
@@ -98,7 +99,7 @@ export function Grid() {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader title="Cuadro de 14 días" subtitle="Como tu Excel: cada casilla dice cuántas comidas tuvo la persona ese día. Tócala para corregirla." />
+      <PageHeader title="Cuadro de 14 días" subtitle="Como tu Excel: cada casilla dice cuántas comidas tuvo la persona ese día. Tócala para corregirla." actions={<CampaignPdfButton period={period} label="Descargar todo en PDF" />} />
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
         <Field label="Grupo">
           <Select value={scope && sectorOfScope(L, scope) === sector ? scope : ''} onChange={(e) => setScope(e.target.value)} className="w-full sm:w-72">
