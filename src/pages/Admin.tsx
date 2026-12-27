@@ -2,6 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Download, KeyRound, Plus, Upload } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useUser } from '../auth'
+import { CampaignPdfButton } from '../components/CampaignPdfButton'
 import { usePeriod } from '../components/PeriodPicker'
 import { Badge, Button, Card, DataTable, Field, Input, Modal, Money, PageHeader, Select, useToast, Loading } from '../components/ui'
 import { db, type Consumption, type Role, type User } from '../db/schema'
@@ -363,9 +364,13 @@ export function Reports() {
   ]
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader title="Reportes" subtitle="Descarga en CSV (se abre en Excel). Los estados de cuenta en PDF se imprimen desde la ficha de cada trabajador, grupo o empresa." />
+      <PageHeader title="Reportes" subtitle="El reporte de la campaña sale en PDF; los demás, en CSV (se abre en Excel). Los estados de cuenta en PDF se imprimen desde la ficha de cada trabajador, grupo o empresa." />
       {picker}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <Card title="Reporte de la campaña (PDF)">
+          <p className="mb-3 text-sm text-muted">Todos los grupos, cada uno con sus trabajadores y las comidas de cada día, como el cuadro de 14 días.</p>
+          <CampaignPdfButton period={period} />
+        </Card>
         {reports.map((r) => (
           <Card key={r.name} title={r.name}>
             <p className="mb-3 text-sm text-muted">{r.desc}</p>

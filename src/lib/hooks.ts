@@ -105,11 +105,15 @@ export function mealForHour(meals: MealType[], hour = new Date().getHours()): Me
 
 export function downloadFile(name: string, content: string, type = 'text/csv;charset=utf-8') {
   const blob = new Blob([type.startsWith('text/csv') ? '\ufeff' + content : content], { type })
+  saveBlob(name, blob)
+}
+
+export function saveBlob(name: string, blob: Blob) {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
   a.download = name
   a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000) // el iPhone tarda en abrir el archivo
 }
 
 export function toCSV(rows: (string | number)[][]) {

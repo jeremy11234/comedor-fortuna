@@ -27,7 +27,8 @@ export default defineConfig({
           { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
         ],
       },
-      workbox: { globPatterns: ['**/*.{js,css,html,svg,png,woff2}'] },
+      // jsPDF trae piezas para convertir HTML que la app no usa: no se guardan en el equipo
+      workbox: { globPatterns: ['**/*.{js,css,html,svg,png,woff2}'], globIgnores: ['**/{html2canvas,purify,index.es}*'] },
     }),
   ],
   test: { environment: 'node', setupFiles: ['./src/test/setup.ts'] },
