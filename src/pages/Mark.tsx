@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Link } from 'react-router-dom'
 import { Check, ChevronLeft, ChevronRight, Coffee, Moon, Search, Soup, UserX, UtensilsCrossed, X } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useUser } from '../auth'
 import { ScopeOptions } from '../components/ScopeSelect'
 import { defaultScope, sectorLabel, sectorOfScope, useScope, useSector } from '../components/Sector'
@@ -35,13 +35,11 @@ export function Mark() {
   const toast = useToast()
   const [date, setDate] = useState(today())
   const [sector] = useSector(L)
-  // Cortada abre siempre con todos sus grupos; Fortuna 0, con el último grupo que se marcó en este equipo
-  const [scope, setScope] = useScope(L, sector, () => localStorage.getItem('fortuna-mark-scope') ?? '')
+  const [scope, setScope] = useScope(sector)
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [onlyMissing, setOnlyMissing] = useState(false)
   const [bulk, setBulk] = useState<string | null>(null)
-  useEffect(() => { if (L) localStorage.setItem('fortuna-mark-scope', scope) }, [L, scope])
 
   const data = useLiveQuery(async () => {
     const cons = (await db.consumptions.where('date').equals(date).toArray()).filter((c) => c.status === 'vigente')
@@ -76,13 +74,13 @@ export function Mark() {
   }, [L, data, scope, q, date, searching, sector])
 
   if (!L || !data) return <Loading />
-  // una selección guardada que ya no existe en la lista (p. ej. tras ordenar las empresas)
-  if (scope && scope !== defaultScope(L, sector)) {
+  // un grupo elegido que ya no existe en la lista (p. ej. tras ordenar las empresas)
+  if (scope && scope !== defaultScope(sector)) {
     const [k, sid] = scope.split(':')
     const g = k === 'g' ? L.group(sid) : undefined
     const fixed = k === 'g' ? (!g ? '' : L.groups.filter((x) => x.companyId === g.companyId && x.active).length <= 1 ? `c:${g.companyId}` : scope) : L.company(sid) ? scope : ''
     const inSector = fixed && sectorOfScope(L, fixed) === sector ? fixed : ''
-    if (inSector !== scope) setTimeout(() => setScope(inSector))
+    if (inSector !== scope) setTimeout(() => setScope(inSector || defaultScope(sector)))
   }
   const sectorCompany = L.company(sector)
   const sectorGroups = L.groups.filter((g) => g.companyId === sector && g.active)
