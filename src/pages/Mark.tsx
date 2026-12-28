@@ -8,6 +8,7 @@ import { defaultScope, sectorLabel, sectorOfScope, useScope, useSector } from '.
 import { Button, cx, Modal, useToast, Loading } from '../components/ui'
 import { db, type Consumption, type Worker } from '../db/schema'
 import { addDays, inRange, today } from '../lib/dates'
+import { isAuto } from '../lib/autoAbsent'
 import { can, registerConsumption, setMark, undoConsumption, voidConsumption } from '../lib/engine'
 import { useLookups } from '../lib/hooks'
 
@@ -92,14 +93,19 @@ export function Mark() {
   const doneCount = people.filter((p) => done(p.id)).length
   const shown = onlyMissing ? people.filter((p) => !done(p.id)) : people
   const visible = new Set(people.map((p) => p.id))
-  const bulkTargets = (meal: string) => people.filter((p) => !markOf(p.id) && !consOf(p.id).some((c) => c.mealTypeId === meal))
+  const bulkTargets = (meal: string) => people.filter((p) => (!markOf(p.id) || isAuto(markOf(p.id))) && !consOf(p.id).some((c) => c.mealTypeId === meal))
+
+  const bulkAuto = bulk ? bulkTargets(bulk).filter((p) => markOf(p.id)).length : 0
 
   async function markAll(meal: string) {
     setBulk(null)
     setBusy('*')
     const made: string[] = []
     try {
-      for (const w of bulkTargets(meal)) made.push((await registerConsumption(db, user, { workerId: w.id, date, mealTypeId: meal })).id)
+      for (const w of bulkTargets(meal)) {
+        if (markOf(w.id)) await setMark(db, user, w.id, date, null) // "No vino" automático
+        made.push((await registerConsumption(db, user, { workerId: w.id, date, mealTypeId: meal })).id)
+      }
       toast.ok(`${MEALS.find((m) => m.id === meal)?.label} marcado a ${made.length} persona(s).`, {
         label: 'Deshacer',
         run: () => {
@@ -232,7 +238,7 @@ export function Mark() {
             </div>
           </div>
 
-          <p className="text-sm text-muted">Toca lo que comió cada persona. Se vuelve verde ✓. Toca otra vez para quitarlo. Si no comió nada, toca <b>No vino</b>.</p>
+          <p className="text-sm text-muted">Toca lo que comió cada persona. Se vuelve verde ✓. Toca otra vez para quitarlo. Si no comió nada, toca <b>No vino</b>. A los campañistas sin ninguna comida se les pone solo al terminar el día.</p>
 
           <ul className="flex flex-col gap-2">
             {shown.map((w) => {
@@ -246,7 +252,7 @@ export function Mark() {
                       <span className="block truncate font-semibold">{name(w)}</span>
                       {(searching || scope.startsWith('c:')) && <span className="block truncate text-sm text-muted">{L.group(groupOf.get(w.id))?.name ?? 'Sin grupo'}</span>}
                     </span>
-                    {mk && <span className="shrink-0 text-sm font-medium text-warn">{mk.code === NO_VINO ? 'No vino' : mk.code === 'DL' ? 'Día libre' : mk.code}</span>}
+                    {mk && <span className="shrink-0 text-sm font-medium text-warn">{isAuto(mk) ? 'No vino (automático)' : mk.code === NO_VINO ? 'No vino' : mk.code === 'DL' ? 'Día libre' : mk.code}</span>}
                   </div>
                   <div className="grid grid-cols-4 gap-2">
                     {MEALS.map((m) => {
@@ -288,7 +294,7 @@ export function Mark() {
         title={`Marcar ${MEALS.find((m) => m.id === bulk)?.label.toLowerCase()} a todos`}
         footer={<><Button variant="secondary" onClick={() => setBulk(null)}>Cancelar</Button><Button onClick={() => bulk && markAll(bulk)}>Sí, marcar a {bulk ? bulkTargets(bulk).length : 0}</Button></>}
       >
-        <p className="text-sm">Se marcará {MEALS.find((m) => m.id === bulk)?.label.toLowerCase()} a las <b>{bulk ? bulkTargets(bulk).length : 0} personas</b> {allGroups ? <b>de todos los grupos de {sectorLabel(sectorCompany!.name)}</b> : 'de este grupo'} que aún no lo tienen el {longDate(date).toLowerCase()}. {allGroups && 'Si es solo para un grupo, cancela y elígelo primero en la lista. '}No se toca a quienes tienen "No vino" o día libre. Luego puedes quitar a quien no comió.</p>
+        <p className="text-sm">Se marcará {MEALS.find((m) => m.id === bulk)?.label.toLowerCase()} a las <b>{bulk ? bulkTargets(bulk).length : 0} personas</b> {allGroups ? <b>de todos los grupos de {sectorLabel(sectorCompany!.name)}</b> : 'de este grupo'} que aún no lo tienen el {longDate(date).toLowerCase()}. {allGroups && 'Si es solo para un grupo, cancela y elígelo primero en la lista. '}{bulkAuto > 0 && <b>Incluye a {bulkAuto} con "No vino" automático. </b>}No se toca a quienes les pusiste "No vino" o día libre. Luego puedes quitar a quien no comió.</p>
       </Modal>
     </div>
   )
