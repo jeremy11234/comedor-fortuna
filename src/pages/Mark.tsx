@@ -4,7 +4,7 @@ import { Check, ChevronLeft, ChevronRight, Coffee, Moon, Search, Soup, UserX, Ut
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useUser } from '../auth'
 import { ScopeOptions } from '../components/ScopeSelect'
-import { sectorLabel, sectorOfScope, useSector } from '../components/Sector'
+import { defaultScope, sectorLabel, sectorOfScope, useScope, useSector } from '../components/Sector'
 import { Button, cx, Modal, useToast, Loading } from '../components/ui'
 import { db, type Consumption, type Worker } from '../db/schema'
 import { addDays, inRange, today } from '../lib/dates'
@@ -34,13 +34,14 @@ export function Mark() {
   const user = useUser()
   const toast = useToast()
   const [date, setDate] = useState(today())
-  const [scope, setScope] = useState(() => localStorage.getItem('fortuna-mark-scope') ?? '')
+  const [sector] = useSector(L)
+  // Cortada abre siempre con todos sus grupos; Fortuna 0, con el último grupo que se marcó en este equipo
+  const [scope, setScope] = useScope(L, sector, () => localStorage.getItem('fortuna-mark-scope') ?? '')
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [onlyMissing, setOnlyMissing] = useState(false)
   const [bulk, setBulk] = useState<string | null>(null)
-  useEffect(() => localStorage.setItem('fortuna-mark-scope', scope), [scope])
-  const [sector] = useSector(L)
+  useEffect(() => { if (L) localStorage.setItem('fortuna-mark-scope', scope) }, [L, scope])
 
   const data = useLiveQuery(async () => {
     const cons = (await db.consumptions.where('date').equals(date).toArray()).filter((c) => c.status === 'vigente')
@@ -64,7 +65,7 @@ export function Mark() {
     }
     const words = q.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/\s+/).filter(Boolean)
     const people = L.workers
-      .filter((w) => ids.has(w.id) && data.periods.some((p) => p.workerId === w.id && inRange(date, p.start, p.end)))
+      .filter((w) => w.kind !== 'extras' && ids.has(w.id) && data.periods.some((p) => p.workerId === w.id && inRange(date, p.start, p.end)))
       .filter((w) => {
         if (!words.length) return true
         const t = `${w.firstNames} ${w.lastNames} ${w.docNumber}`.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -76,7 +77,7 @@ export function Mark() {
 
   if (!L || !data) return <Loading />
   // una selección guardada que ya no existe en la lista (p. ej. tras ordenar las empresas)
-  if (scope) {
+  if (scope && scope !== defaultScope(L, sector)) {
     const [k, sid] = scope.split(':')
     const g = k === 'g' ? L.group(sid) : undefined
     const fixed = k === 'g' ? (!g ? '' : L.groups.filter((x) => x.companyId === g.companyId && x.active).length <= 1 ? `c:${g.companyId}` : scope) : L.company(sid) ? scope : ''
@@ -85,6 +86,7 @@ export function Mark() {
   }
   const sectorCompany = L.company(sector)
   const sectorGroups = L.groups.filter((g) => g.companyId === sector && g.active)
+  const allGroups = !!sectorCompany && scope === `c:${sector}` && sectorGroups.filter((g) => g.name !== 'Platos extras').length > 1
   const name = (w: Worker) => (w.lastNames ? `${w.firstNames} ${w.lastNames}` : w.firstNames)
   const consOf = (wid: string) => data.cons.filter((c) => c.workerId === wid)
   const markOf = (wid: string) => data.marks.find((m) => m.workerId === wid)
@@ -286,9 +288,9 @@ export function Mark() {
         open={!!bulk}
         onClose={() => setBulk(null)}
         title={`Marcar ${MEALS.find((m) => m.id === bulk)?.label.toLowerCase()} a todos`}
-        footer={<><Button variant="secondary" onClick={() => setBulk(null)}>Cancelar</Button><Button onClick={() => bulk && markAll(bulk)}>Sí, marcar</Button></>}
+        footer={<><Button variant="secondary" onClick={() => setBulk(null)}>Cancelar</Button><Button onClick={() => bulk && markAll(bulk)}>Sí, marcar a {bulk ? bulkTargets(bulk).length : 0}</Button></>}
       >
-        <p className="text-sm">Se marcará {MEALS.find((m) => m.id === bulk)?.label.toLowerCase()} a las <b>{bulk ? bulkTargets(bulk).length : 0} personas</b> de este grupo que aún no lo tienen el {longDate(date).toLowerCase()}. No se toca a quienes tienen "No vino" o día libre. Luego puedes quitar a quien no comió.</p>
+        <p className="text-sm">Se marcará {MEALS.find((m) => m.id === bulk)?.label.toLowerCase()} a las <b>{bulk ? bulkTargets(bulk).length : 0} personas</b> {allGroups ? <b>de todos los grupos de {sectorLabel(sectorCompany!.name)}</b> : 'de este grupo'} que aún no lo tienen el {longDate(date).toLowerCase()}. {allGroups && 'Si es solo para un grupo, cancela y elígelo primero en la lista. '}No se toca a quienes tienen "No vino" o día libre. Luego puedes quitar a quien no comió.</p>
       </Modal>
     </div>
   )

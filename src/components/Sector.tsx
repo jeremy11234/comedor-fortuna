@@ -3,7 +3,7 @@ import { Check, ChevronDown, Eye, EyeOff, Lock } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { db } from '../db/schema'
 import type { Company } from '../db/schema'
-import { MAIN_COMPANY } from '../lib/organize'
+import { CORTADA, MAIN_COMPANY } from '../lib/organize'
 import { setSectorId, type Lookups } from '../lib/hooks'
 import { CLOUD_ENABLED, checkPassword } from '../lib/cloud'
 import { Button, cx } from './ui'
@@ -56,6 +56,22 @@ export function SectorTabs({ L, value, onChange }: { L: Lookups; value: string; 
 export function sectorOfScope(L: Lookups, scope: string): string | undefined {
   const [k, sid] = scope.split(':')
   return k === 'g' ? L.group(sid)?.companyId : k === 'c' ? sid : undefined
+}
+
+/** Grupo con el que se abre un sector: Cortada abre con todos sus grupos; los demás, sin elegir. */
+export function defaultScope(L: Pick<Lookups, 'allCompanies'> | undefined, sector: string): string {
+  return L?.allCompanies.some((c) => c.id === sector && c.name === CORTADA) ? `c:${sector}` : ''
+}
+
+/**
+ * Grupo elegido en una pantalla. Mientras no se elija otro vale el del sector (defaultScope)
+ * o, si no tiene, `saved`. Al cambiar de sector se vuelve a empezar.
+ */
+export function useScope(L: Lookups | undefined, sector: string, saved?: () => string): [string, (scope: string) => void] {
+  const [picked, setPicked] = useState<{ sector: string; scope: string } | null>(null)
+  useEffect(() => setPicked(null), [sector])
+  const scope = picked?.sector === sector ? picked.scope : defaultScope(L, sector) || saved?.() || ''
+  return [scope, (v) => setPicked({ sector, scope: v })]
 }
 
 /** Botón de perfil en la cabecera: grande, para que siempre se vea en qué sector estás. */

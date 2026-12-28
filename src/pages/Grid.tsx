@@ -1,11 +1,11 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useUser } from '../auth'
 import { usePeriod } from '../components/PeriodPicker'
 import { CampaignPdfButton } from '../components/CampaignPdfButton'
 import { ScopeOptions } from '../components/ScopeSelect'
-import { sectorOfScope, useSector } from '../components/Sector'
+import { sectorOfScope, useScope, useSector } from '../components/Sector'
 import { Button, Card, Field, Modal, PageHeader, Select, cx, useToast, Loading } from '../components/ui'
 import { db, type Consumption, type Worker } from '../db/schema'
 import { daysOf, dow, formatDate, inRange, today } from '../lib/dates'
@@ -19,9 +19,8 @@ export function Grid() {
   const user = useUser()
   const toast = useToast()
   const { period, picker, shift } = usePeriod('c14')
-  const [scope, setScope] = useState('')
   const [sector] = useSector(L)
-  useEffect(() => setScope(''), [sector])
+  const [scope, setScope] = useScope(L, sector)
   const [cell, setCell] = useState<{ w: Worker; date: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const days = daysOf(period)
