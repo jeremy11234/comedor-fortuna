@@ -112,3 +112,25 @@ it('después de estar sin internet, lo marcado se envía al volver la señal', a
   expect(C.pendingCount()).toBe(0)
   expect(s.rows.get('workers|w1')!.data!.firstNames).toBe('Ana')
 })
+
+it('la inasistencia automática se envía, y una marca puesta a mano en otro equipo le gana', async () => {
+  const { markAbsentCampanistas } = await import('./autoAbsent')
+  const s = await fresh()
+  const at = '2026-12-01T00:00:00.000Z'
+  await db.groups.add({ id: 'camp', companyId: 'c', name: 'Campañistas', active: true, createdAt: at })
+  for (const id of ['ana', 'beto', 'caro']) {
+    await db.workers.add(worker(id, id))
+    await db.assignments.add({ id, workerId: id, companyId: 'c', groupId: 'camp', from: '2026-12-01', createdAt: at })
+    await db.servicePeriods.add({ id, workerId: id, start: '2026-12-01' })
+  }
+  await db.consumptions.add({ id: 'c1', date: '2026-12-28', createdAt: at, workerId: 'caro', companyId: 'c', groupId: 'camp', mealTypeId: 'cena', qty: 1, unitPrice: 1500, total: 1500, status: 'vigente', createdBy: 'u' })
+  await markAbsentCampanistas(db, '2026-12-29')
+  await C.syncNow()
+  expect(s.rows.get('marks|auto-2026-12-28-ana')!.deleted).toBe(false)
+  // otro equipo, sin internet ese día, había puesto "día libre" a Ana
+  await s.upsert([{ tbl: 'marks', id: 'dl', data: { id: 'dl', workerId: 'ana', date: '2026-12-28', code: 'DL', createdBy: 'u', createdAt: '2026-12-28T15:00:00.000Z' }, deleted: false }])
+  await C.syncNow()
+  await C.syncNow()
+  expect((await db.marks.toArray()).map((m) => `${m.workerId} ${m.code}`).sort()).toEqual(['ana DL', 'beto X'])
+  expect(s.rows.get('marks|auto-2026-12-28-ana')!.deleted).toBe(true)
+})

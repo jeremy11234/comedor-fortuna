@@ -75,6 +75,8 @@ const keyOf = (table: SyncedTable, obj: Record<string, unknown>) => String(table
 
 const PENDING = 'fortuna-cloud-pending'
 const LAST_SEQ = 'fortuna-cloud-seq'
+/** Último cambio de la base que ya recibió este equipo. */
+export const lastSeq = () => localStorage.getItem(LAST_SEQ) ?? '0'
 type Pending = Record<string, 1 | 0> // "tabla|id" -> 1 (enviar el registro) / 0 (enviar borrado)
 
 let pending: Pending = (() => {
