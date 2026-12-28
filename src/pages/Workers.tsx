@@ -8,6 +8,7 @@ import { db, type Worker } from '../db/schema'
 import { addDays, formatDate, today } from '../lib/dates'
 import { can, createWorker, setPayerRule } from '../lib/engine'
 import { PAYER_OPTIONS } from '../components/PayerChoice'
+import { useSector } from '../components/Sector'
 import { downloadFile, fullName, toCSV, useLookups, type Lookups } from '../lib/hooks'
 
 export const STATUS_TONE = { activo: 'ok', retirado: 'bad', inactivo: 'neutral' } as const
@@ -49,10 +50,13 @@ function NewWorkerModal({ open, onClose }: { open: boolean; onClose: () => void 
   const nav = useNavigate()
   const [f, setF] = useState({ docNumber: '', firstNames: '', lastNames: '', companyId: '', groupId: '', area: '', startDate: today() })
   const [payer, setPayer] = useState('auto')
+  const [sector] = useSector(L)
   if (!L) return null
+  // el sector viene puesto con el que está abierto; si se cambia de sector, lo elegido antes ya no vale
+  const place = L.companies.some((c) => c.active && c.id === f.companyId) ? { companyId: f.companyId, groupId: f.groupId } : { companyId: sector, groupId: '' }
   const save = async () => {
     try {
-      const w = await createWorker(db, user, f)
+      const w = await createWorker(db, user, { ...f, ...place })
       if (payer !== 'auto') await setPayerRule(db, user, { scope: 'trabajador', scopeId: w.id, mode: payer as 'empresa', from: '2000-01-01' })
       toast.ok('Trabajador registrado.')
       onClose()
@@ -74,7 +78,7 @@ function NewWorkerModal({ open, onClose }: { open: boolean; onClose: () => void 
         <Field label="Apellidos">
           <Input value={f.lastNames} onChange={(e) => setF({ ...f, lastNames: e.target.value })} />
         </Field>
-        <CompanyGroupFields L={L} {...f} onChange={(v) => setF({ ...f, ...v, area: v.area ?? '' })} />
+        <CompanyGroupFields L={L} {...place} area={f.area} onChange={(v) => setF({ ...f, ...v, area: v.area ?? '' })} />
         <Field label="Fecha de ingreso">
           <Input type="date" value={f.startDate} onChange={(e) => setF({ ...f, startDate: e.target.value })} />
         </Field>
