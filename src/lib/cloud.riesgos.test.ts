@@ -134,3 +134,11 @@ it('la inasistencia automática se envía, y una marca puesta a mano en otro equ
   expect((await db.marks.toArray()).map((m) => `${m.workerId} ${m.code}`).sort()).toEqual(['ana DL', 'beto X'])
   expect(s.rows.get('marks|auto-2026-12-28-ana')!.deleted).toBe(true)
 })
+
+it('salir de este equipo no cierra la sesión de los demás', async () => {
+  const s = server()
+  const calls: unknown[] = []
+  C.__useTestClient({ ...s.client, auth: { ...s.client.auth, signOut: async (o: unknown) => { calls.push(o); return { error: null } } } })
+  await C.signOutCloud()
+  expect(calls).toEqual([{ scope: 'local' }])
+})
