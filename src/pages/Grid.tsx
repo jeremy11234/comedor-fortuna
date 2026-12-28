@@ -20,7 +20,7 @@ export function Grid() {
   const toast = useToast()
   const { period, picker, shift } = usePeriod('c14')
   const [sector] = useSector(L)
-  const [scope, setScope] = useScope(L, sector)
+  const [scope, setScope] = useScope(sector)
   const [cell, setCell] = useState<{ w: Worker; date: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const days = daysOf(period)
