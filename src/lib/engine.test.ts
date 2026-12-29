@@ -187,6 +187,16 @@ describe('administración de trabajadores', () => {
     expect((await db.workers.get(a.id))!.docNumber).toMatch(/^SD-/)
   })
 
+  it('el apellido es opcional, pero nadie queda sin nombre', async () => {
+    const base = { companyId: d.abc.id, groupId: d.mant.id, startDate: '2026-02-01' }
+    const w = await createWorker(db, admin, { ...base, firstNames: 'Kevin', lastNames: ' ' })
+    expect(w).toMatchObject({ firstNames: 'Kevin', lastNames: '' })
+    await expectError(createWorker(db, admin, { ...base, firstNames: ' ', lastNames: 'Rojas' }), 'validacion')
+    await expectError(updateWorkerData(db, admin, w.id, { firstNames: ' ' }), 'validacion')
+    await updateWorkerData(db, admin, w.id, { lastNames: 'Rojas' })
+    expect((await db.workers.get(w.id))!.lastNames).toBe('Rojas')
+  })
+
   it('P6: un trabajador retirado no genera consumos nuevos y conserva su historial', async () => {
     await reg(d.luis.id, '2026-03-01', 'almuerzo')
     await retireWorker(db, admin, d.luis.id, { date: '2026-03-10', reason: 'Fin de contrato' })

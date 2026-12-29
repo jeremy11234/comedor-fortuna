@@ -177,7 +177,7 @@ export function WorkerDetail() {
               <Field label="Nombres">
                 <Input value={form.firstNames ?? ''} onChange={set('firstNames')} />
               </Field>
-              <Field label="Apellidos">
+              <Field label="Apellidos (opcional)">
                 <Input value={form.lastNames ?? ''} onChange={set('lastNames')} />
               </Field>
               <p className="text-xs text-muted sm:col-span-2">Para cambiar empresa, grupo o área usa “Trasladar”, así queda la fecha efectiva.</p>
