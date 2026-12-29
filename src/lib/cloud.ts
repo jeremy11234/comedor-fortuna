@@ -205,7 +205,8 @@ export async function createCloudUser(user: string, password: string) {
 
 export async function signOutCloud() {
   localStorage.removeItem(PW_KEY)
-  if (CLOUD_ENABLED) await cloud().auth.signOut()
+  // 'local': solo sale este equipo. Sin eso, Supabase cierra la sesión de todos los equipos del comedor.
+  if (CLOUD_ENABLED) await cloud().auth.signOut({ scope: 'local' })
 }
 
 /* ---------------------------------------------------------------- Envío y recepción */
