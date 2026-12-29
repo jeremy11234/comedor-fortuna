@@ -20,6 +20,7 @@ import {
   setPayerRule,
   setPrice,
   transferWorker,
+  updateWorkerData,
   voidConsumption,
   voidPayment,
 } from './engine'
@@ -168,6 +169,22 @@ describe('administración de trabajadores', () => {
 
   it('no permite trabajadores con DNI duplicado', async () => {
     await expectError(createWorker(db, admin, { docNumber: ' 12345678 ', firstNames: 'Otro', lastNames: 'Pérez', companyId: d.abc.id, groupId: d.mant.id, startDate: '2026-02-01' }), 'duplicado')
+  })
+
+  it('el DNI es opcional: sin DNI cada persona recibe un código interno distinto', async () => {
+    const base = { lastNames: 'Rojas', companyId: d.abc.id, groupId: d.mant.id, startDate: '2026-02-01' }
+    const a = await createWorker(db, admin, { ...base, docNumber: '  ', firstNames: 'Uno' })
+    const b = await createWorker(db, admin, { ...base, firstNames: 'Dos' })
+    expect(a.docNumber).toMatch(/^SD-[0-9A-F]{6}$/)
+    expect(b.docNumber).toMatch(/^SD-[0-9A-F]{6}$/)
+    expect(a.docNumber).not.toBe(b.docNumber)
+    // al editar: vacío conserva el código, el DNI se puede poner después y también quitar
+    await updateWorkerData(db, admin, a.id, { docNumber: '' })
+    expect((await db.workers.get(a.id))!.docNumber).toBe(a.docNumber)
+    await updateWorkerData(db, admin, a.id, { docNumber: '44445555' })
+    expect((await db.workers.get(a.id))!.docNumber).toBe('44445555')
+    await updateWorkerData(db, admin, a.id, { docNumber: '' })
+    expect((await db.workers.get(a.id))!.docNumber).toMatch(/^SD-/)
   })
 
   it('P6: un trabajador retirado no genera consumos nuevos y conserva su historial', async () => {

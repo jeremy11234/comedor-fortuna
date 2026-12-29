@@ -171,7 +171,7 @@ export function WorkerDetail() {
         <div className="grid gap-3 sm:grid-cols-2">
           {dialog === 'edit' && (
             <>
-              <Field label="DNI o código" className="sm:col-span-2">
+              <Field label="DNI o código (opcional)" className="sm:col-span-2">
                 <Input value={form.docNumber ?? ''} onChange={set('docNumber')} />
               </Field>
               <Field label="Nombres">
