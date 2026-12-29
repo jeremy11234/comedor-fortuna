@@ -50,11 +50,15 @@ function NewWorkerModal({ open, onClose }: { open: boolean; onClose: () => void 
   const nav = useNavigate()
   const [f, setF] = useState({ docNumber: '', firstNames: '', lastNames: '', companyId: '', groupId: '', area: '', startDate: today() })
   const [payer, setPayer] = useState('auto')
+  const [saving, setSaving] = useState(false)
   const [sector] = useSector(L)
   if (!L) return null
   // el sector viene puesto con el que está abierto; si se cambia de sector, lo elegido antes ya no vale
   const place = L.companies.some((c) => c.active && c.id === f.companyId) ? { companyId: f.companyId, groupId: f.groupId } : { companyId: sector, groupId: '' }
   const save = async () => {
+    // sin DNI nada más impide que un doble toque cree a la persona dos veces
+    if (saving) return
+    setSaving(true)
     try {
       const w = await createWorker(db, user, { ...f, ...place })
       if (payer !== 'auto') await setPayerRule(db, user, { scope: 'trabajador', scopeId: w.id, mode: payer as 'empresa', from: '2000-01-01' })
@@ -64,12 +68,14 @@ function NewWorkerModal({ open, onClose }: { open: boolean; onClose: () => void 
       nav(`/trabajadores/${w.id}`)
     } catch (e) {
       toast.error(e)
+    } finally {
+      setSaving(false)
     }
   }
   return (
-    <Modal open={open} onClose={onClose} title="Nuevo trabajador" footer={<><Button variant="secondary" onClick={onClose}>Cancelar</Button><Button onClick={save}>Guardar</Button></>}>
+    <Modal open={open} onClose={onClose} title="Nuevo trabajador" footer={<><Button variant="secondary" onClick={onClose}>Cancelar</Button><Button onClick={save} disabled={saving}>Guardar</Button></>}>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="DNI o código" className="sm:col-span-2">
+        <Field label="DNI o código (opcional)" hint="Si no lo tienes, déjalo vacío. Se puede poner después en “Editar”." className="sm:col-span-2">
           <Input autoFocus value={f.docNumber} onChange={(e) => setF({ ...f, docNumber: e.target.value })} inputMode="text" />
         </Field>
         <Field label="Nombres">
