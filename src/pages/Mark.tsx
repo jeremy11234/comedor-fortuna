@@ -238,7 +238,7 @@ export function Mark() {
             </div>
           </div>
 
-          <p className="text-sm text-muted">Toca lo que comió cada persona. Se vuelve verde ✓. Toca otra vez para quitarlo. Si no comió nada, toca <b>No vino</b>. A los campañistas sin ninguna comida se les pone solo al terminar el día.</p>
+          <p className="text-sm text-muted">Toca lo que comió cada persona. Se vuelve verde ✓. Toca otra vez para quitarlo. Si no comió nada, toca <b>No vino</b>.</p>
 
           <ul className="flex flex-col gap-2">
             {shown.map((w) => {
