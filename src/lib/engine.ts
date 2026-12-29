@@ -126,12 +126,15 @@ export interface NewWorker {
   /** Opcional: vacío = se le da un código interno SD-… */
   docNumber?: string
   firstNames: string
-  lastNames: string
+  /** Opcional */
+  lastNames?: string
   companyId: string
   groupId: string
   area?: string
   startDate: ISODate
 }
+
+const nameOf = (w: Worker) => [w.lastNames, w.firstNames].filter(Boolean).join(', ')
 
 export function normalizeDoc(doc: string) {
   return doc.trim().toUpperCase().replace(/\s+/g, '')
@@ -151,13 +154,13 @@ async function codeWithoutDoc(db: ComedorDB): Promise<string> {
 export async function createWorker(db: ComedorDB, user: User, data: NewWorker): Promise<Worker> {
   require(user, 'gestionarPersonal')
   const doc = normalizeDoc(data.docNumber ?? '')
-  if (!data.firstNames.trim() || !data.lastNames.trim()) throw new BusinessError('validacion', 'Nombres y apellidos son obligatorios.')
+  if (!data.firstNames.trim()) throw new BusinessError('validacion', 'Escribe el nombre del trabajador.')
   await assertGroupInCompany(db, data.companyId, data.groupId)
   return db.transaction('rw', [db.workers, db.assignments, db.servicePeriods, db.audit], async () => {
     const docNumber = doc || (await codeWithoutDoc(db))
     const existing = await db.workers.where('docNumber').equals(docNumber).first()
-    if (existing) throw new BusinessError('duplicado', `Ya existe un trabajador con el documento ${docNumber}: ${existing.lastNames}, ${existing.firstNames}. Si regresa a la mina, usa “Reactivar”.`)
-    const w: Worker = { id: uid(), docNumber, firstNames: data.firstNames.trim(), lastNames: data.lastNames.trim(), status: 'activo', createdAt: now() }
+    if (existing) throw new BusinessError('duplicado', `Ya existe un trabajador con el documento ${docNumber}: ${nameOf(existing)}. Si regresa a la mina, usa “Reactivar”.`)
+    const w: Worker = { id: uid(), docNumber, firstNames: data.firstNames.trim(), lastNames: (data.lastNames ?? '').trim(), status: 'activo', createdAt: now() }
     await db.workers.add(w)
     await db.servicePeriods.add({ id: uid(), workerId: w.id, start: data.startDate, end: null })
     await db.assignments.add({ id: uid(), workerId: w.id, companyId: data.companyId, groupId: data.groupId, area: data.area?.trim() || undefined, from: data.startDate, to: null, createdAt: now() })
@@ -183,11 +186,12 @@ export async function updateWorkerData(db: ComedorDB, user: User, workerId: stri
       // si borran el DNI: conserva su código interno o recibe uno
       const doc = normalizeDoc(data.docNumber) || (before.docNumber.startsWith('SD') ? before.docNumber : await codeWithoutDoc(db))
       const other = await db.workers.where('docNumber').equals(doc).first()
-      if (other && other.id !== workerId) throw new BusinessError('duplicado', `El documento ${doc} ya pertenece a ${other.lastNames}, ${other.firstNames}.`)
+      if (other && other.id !== workerId) throw new BusinessError('duplicado', `El documento ${doc} ya pertenece a ${nameOf(other)}.`)
       patch.docNumber = doc
     }
     if (data.firstNames !== undefined) patch.firstNames = data.firstNames.trim()
     if (data.lastNames !== undefined) patch.lastNames = data.lastNames.trim()
+    if (!nameOf({ ...before, ...patch })) throw new BusinessError('validacion', 'Escribe el nombre del trabajador.')
     await db.workers.update(workerId, patch)
     await audit(db, user, 'editar', 'trabajador', workerId, before, { ...before, ...patch })
   })

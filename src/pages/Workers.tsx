@@ -81,7 +81,7 @@ function NewWorkerModal({ open, onClose }: { open: boolean; onClose: () => void 
         <Field label="Nombres">
           <Input value={f.firstNames} onChange={(e) => setF({ ...f, firstNames: e.target.value })} />
         </Field>
-        <Field label="Apellidos">
+        <Field label="Apellidos (opcional)">
           <Input value={f.lastNames} onChange={(e) => setF({ ...f, lastNames: e.target.value })} />
         </Field>
         <CompanyGroupFields L={L} {...place} area={f.area} onChange={(v) => setF({ ...f, ...v, area: v.area ?? '' })} />
