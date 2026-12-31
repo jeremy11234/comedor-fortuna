@@ -122,12 +122,18 @@ function SyncStatus() {
 }
 
 /** Versión nueva esperando a que nadie use la app; tocar para no esperar. */
-function UpdateStatus() {
+function UpdateStatus({ menu }: { menu?: boolean }) {
   if (!useUpdateWaiting()) return null
+  const label = 'Hay una versión nueva. Tocar para actualizar ahora'
+  // en el celular va en el menú "Más": en la cabecera taparía el nombre del sector
+  if (menu) return (
+    <button type="button" onClick={applyUpdate} aria-label={label} className="mx-3 flex h-11 items-center justify-center gap-2 rounded-lg bg-white/15 text-sm font-semibold text-white">
+      <RefreshCw size={16} /> Actualizar la app
+    </button>
+  )
   return (
-    <button type="button" onClick={applyUpdate} title="Se actualiza sola cuando nadie la esté usando. Tocar para hacerlo ahora." aria-label="Hay una versión nueva. Tocar para actualizar ahora" className="flex items-center gap-1.5 rounded-full bg-info/15 px-2.5 py-2 text-xs font-medium text-info sm:py-1">
-      <RefreshCw size={14} />
-      <span className="hidden whitespace-nowrap sm:inline">Actualizar</span>
+    <button type="button" onClick={applyUpdate} title="Se actualiza sola cuando nadie la esté usando. Tocar para hacerlo ahora." aria-label={label} className="hidden items-center gap-1.5 whitespace-nowrap rounded-full bg-info/15 px-2.5 py-1 text-xs font-medium text-info sm:flex">
+      <RefreshCw size={14} /> Actualizar
     </button>
   )
 }
@@ -236,6 +242,7 @@ export function Layout() {
                 <X size={20} />
               </button>
             </div>
+            <UpdateStatus menu />
             <div className="px-2">{nav}</div>
           </aside>
         </div>
