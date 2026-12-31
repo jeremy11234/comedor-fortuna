@@ -753,41 +753,74 @@ export interface CobroKey { workerId: string; groupId: string; from: ISODate; to
 /** Un cobro marcado cuenta para el periodo que se mira si cae dentro de él (p. ej. dos cobros de 14 días dentro de un mes). */
 export const cobroInside = (a: CobroKey, b?: CobroKey) => !!b && a.workerId === b.workerId && a.groupId === b.groupId && b.from >= a.from && b.to <= a.to
 
-/**
- * Marca como pagada la comida de varias personas (cada una en su grupo) en un periodo.
- * Registra pagos reales a la cuenta que corresponde (la mina, la contrata o la persona) por lo que falta.
- */
-export async function markCobros(db: ComedorDB, user: User, keys: CobroKey[], paidBy: (k: CobroKey, type: PayerType) => string): Promise<Cents> {
-  require(user, 'pagos')
-  if (!keys.length) return 0
+interface Owed { key: CobroKey; type: PayerType; id: string; amount: Cents }
+
+/** Lo que falta pagar de cada persona, separado por la cuenta que responde (la mina, la contrata o ella misma). */
+async function owedCobros(db: ComedorDB, keys: CobroKey[]): Promise<Owed[]> {
+  if (!keys.length) return []
   const from = keys.reduce((m, k) => (k.from < m ? k.from : m), keys[0].from)
   const to = keys.reduce((m, k) => (k.to > m ? k.to : m), keys[0].to)
+  const cons = new Map((await db.consumptions.where('date').between(from, to, true, true).toArray()).filter((c) => c.status === 'vigente').map((c) => [c.id, c]))
+  const charges = (await db.charges.where('date').between(from, to, true, true).toArray()).filter((x) => x.status === 'vigente')
+  const prev = (await db.payments.toArray()).filter((p) => p.status === 'vigente' && p.cobro)
+  const out: Owed[] = []
+  for (const k of keys) {
+    const owed = new Map<string, Owed>()
+    for (const x of charges) {
+      const c = cons.get(x.consumptionId)
+      if (!c || c.workerId !== k.workerId || c.groupId !== k.groupId || x.date < k.from || x.date > k.to) continue
+      const key = `${x.payerType}:${x.payerId}`
+      const e = owed.get(key) ?? { key: k, type: x.payerType, id: x.payerId, amount: 0 }
+      e.amount += x.amount
+      owed.set(key, e)
+    }
+    for (const o of owed.values()) {
+      const already = prev.filter((p) => cobroInside(k, p.cobro) && p.accountType === o.type && p.accountId === o.id).reduce((t, p) => t + p.amount, 0)
+      if (o.amount > already) out.push({ ...o, amount: o.amount - already })
+    }
+  }
+  return out
+}
+
+/** Cuánto falta cobrar en total: lo mismo que registraría markCobros. */
+export async function pendingCobros(db: ComedorDB, keys: CobroKey[]): Promise<Cents> {
+  return (await owedCobros(db, keys)).reduce((t, o) => t + o.amount, 0)
+}
+
+export const COBRO_METHODS = ['Efectivo', 'Yape', 'BCP'] as const
+export type CobroMethod = (typeof COBRO_METHODS)[number]
+/** Con qué se pagó: todo en un medio, o una parte en cada uno (juntas deben dar lo que falta). */
+export type CobroHow = CobroMethod | Partial<Record<CobroMethod, Cents>>
+
+/**
+ * Marca como pagada la comida de varias personas (cada una en su grupo) en un periodo.
+ * Registra pagos reales a la cuenta que corresponde (la mina, la contrata o la persona) por lo que falta,
+ * uno por cada medio usado.
+ */
+export async function markCobros(db: ComedorDB, user: User, keys: CobroKey[], paidBy: (k: CobroKey, type: PayerType) => string, how: CobroHow = 'Efectivo'): Promise<Cents> {
+  require(user, 'pagos')
+  if (!keys.length) return 0
   let added = 0
   await db.transaction('rw', [db.consumptions, db.charges, db.payments, db.audit], async () => {
-    const cons = new Map((await db.consumptions.where('date').between(from, to, true, true).toArray()).filter((c) => c.status === 'vigente').map((c) => [c.id, c]))
-    const charges = (await db.charges.where('date').between(from, to, true, true).toArray()).filter((x) => x.status === 'vigente')
-    const prev = (await db.payments.toArray()).filter((p) => p.status === 'vigente' && p.cobro)
+    const owed = await owedCobros(db, keys)
+    added = owed.reduce((t, o) => t + o.amount, 0)
+    const left = COBRO_METHODS.map((method) => ({ method, amount: typeof how === 'string' ? (how === method ? added : 0) : (how[method] ?? 0) }))
+    if (left.some((m) => !Number.isInteger(m.amount) || m.amount < 0)) throw new BusinessError('validacion', 'Revisa los montos: hay uno que no es válido.')
+    if (left.reduce((t, m) => t + m.amount, 0) !== added) throw new BusinessError('validacion', 'Los montos no suman lo que falta pagar. Revísalos y vuelve a intentar.')
     const fresh: Payment[] = []
-    for (const k of keys) {
-      const owed = new Map<string, { type: PayerType; id: string; amount: Cents }>()
-      for (const x of charges) {
-        const c = cons.get(x.consumptionId)
-        if (!c || c.workerId !== k.workerId || c.groupId !== k.groupId || x.date < k.from || x.date > k.to) continue
-        const key = `${x.payerType}:${x.payerId}`
-        const e = owed.get(key) ?? { type: x.payerType, id: x.payerId, amount: 0 }
-        e.amount += x.amount
-        owed.set(key, e)
-      }
-      for (const o of owed.values()) {
-        const already = prev.filter((p) => cobroInside(k, p.cobro) && p.accountType === o.type && p.accountId === o.id).reduce((t, p) => t + p.amount, 0)
-        const amount = o.amount - already
+    for (const o of owed) {
+      // se reparte medio por medio: cuando uno se acaba, sigue el siguiente
+      let need = o.amount
+      for (const m of left) {
+        const amount = Math.min(m.amount, need)
         if (amount <= 0) continue
-        fresh.push({ id: uid(), date: today(), amount, method: 'Efectivo', paidBy: paidBy(k, o.type), accountType: o.type, accountId: o.id, note: `Cobro del ${k.from} al ${k.to}`, cobro: { ...k }, status: 'vigente', createdBy: user.id, createdAt: now() })
-        added += amount
+        m.amount -= amount
+        need -= amount
+        fresh.push({ id: uid(), date: today(), amount, method: m.method, paidBy: paidBy(o.key, o.type), accountType: o.type, accountId: o.id, note: `Cobro del ${o.key.from} al ${o.key.to}`, cobro: { ...o.key }, status: 'vigente', createdBy: user.id, createdAt: now() })
       }
     }
     await db.payments.bulkAdd(fresh)
-    await audit(db, user, 'marcar pagado', 'pago', '-', undefined, { personas: keys.length, pagos: fresh.length, importe: added })
+    await audit(db, user, 'marcar pagado', 'pago', '-', undefined, { personas: keys.length, pagos: fresh.length, importe: added, medio: how })
   })
   return added
 }

@@ -2,21 +2,24 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useUser } from '../auth'
+import { METHOD_ICON, PayHow } from '../components/PayHow'
 import { usePeriod } from '../components/PeriodPicker'
 import { sectorLabel, useSector } from '../components/Sector'
 import { Button, Modal, PageHeader, cx, useToast, Loading } from '../components/ui'
 import { db, type PayerType, type Worker } from '../db/schema'
 import { formatDate } from '../lib/dates'
-import { markCobros, unmarkCobros, type CobroKey } from '../lib/engine'
+import { COBRO_METHODS, markCobros, unmarkCobros, type CobroHow, type CobroKey } from '../lib/engine'
 import { useLookups } from '../lib/hooks'
 import { money } from '../lib/money'
 
-interface Row { worker: Worker; groupId: string; qty: number; due: number; paid: number; payer: PayerType }
+interface Row { worker: Worker; groupId: string; qty: number; due: number; paid: number; by: Partial<Record<string, number>>; payer: PayerType }
 interface GroupBlock { id: string; name: string; rows: Row[]; due: number; paid: number; payer: PayerType }
 type Filter = 'todos' | 'falta' | 'pagaron'
 
 const PAYER_TEXT: Record<PayerType, string> = { empresa: 'Paga Minera Fortuna', grupo: 'Paga su contrata', trabajador: 'Cada uno paga lo suyo' }
 const status = (due: number, paid: number) => (due <= 0 ? 'nada' : paid >= due ? 'pagado' : paid > 0 ? 'parcial' : 'debe')
+
+const methodsText = (by: Partial<Record<string, number>>) => Object.entries(by).filter(([, v]) => v).map(([m, v]) => `${m} ${money(v!)}`).join(' · ')
 
 /** Tabla de cobros: todos los grupos del sector con su gente; se marca quién ya pagó. */
 export function Cobrar() {
@@ -29,7 +32,8 @@ export function Cobrar() {
   const [q, setQ] = useState('')
   const [closed, setClosed] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState<string | null>(null)
-  const [ask, setAsk] = useState<{ g: GroupBlock; pay: boolean } | null>(null)
+  const [ask, setAsk] = useState<GroupBlock | null>(null)
+  const [paying, setPaying] = useState<{ title: string; id: string; rows: Row[]; group?: string } | null>(null)
 
   const data = useLiveQuery(async () => {
     const cons = (await db.consumptions.where('date').between(period.from, period.to, true, true).toArray()).filter((c) => c.status === 'vigente' && c.companyId === sector)
@@ -47,7 +51,7 @@ export function Cobrar() {
       const k = key(c.workerId, c.groupId)
       const worker = L.worker(c.workerId)
       if (!worker) continue
-      const r = rows.get(k) ?? { worker, groupId: c.groupId, qty: 0, due: 0, paid: 0, payer: 'empresa' as PayerType }
+      const r = rows.get(k) ?? { worker, groupId: c.groupId, qty: 0, due: 0, paid: 0, by: {}, payer: 'empresa' as PayerType }
       r.qty += c.qty
       rows.set(k, r)
     }
@@ -60,7 +64,9 @@ export function Cobrar() {
     }
     for (const p of data.pays) {
       const r = rows.get(key(p.cobro!.workerId, p.cobro!.groupId))
-      if (r) r.paid += p.amount
+      if (!r) continue
+      r.paid += p.amount
+      r.by[p.method] = (r.by[p.method] ?? 0) + p.amount
     }
     const by = new Map<string, GroupBlock>()
     for (const r of rows.values()) {
@@ -88,39 +94,37 @@ export function Cobrar() {
   }
   const total = groups.reduce((s, g) => s + g.due, 0)
   const paid = groups.reduce((s, g) => s + g.paid, 0)
+  const byMethod = COBRO_METHODS.map((m) => [m, groups.reduce((s, g) => s + g.rows.reduce((t, r) => t + (r.by[m] ?? 0), 0), 0)] as const)
   const people = groups.reduce((s, g) => s + g.rows.length, 0)
   const paidPeople = groups.reduce((s, g) => s + g.rows.filter((r) => status(r.due, r.paid) === 'pagado').length, 0)
   const k = (r: Row): CobroKey => ({ workerId: r.worker.id, groupId: r.groupId, from: period.from, to: period.to })
   const paidBy = (key: CobroKey, type: PayerType) => (type === 'trabajador' ? full(L.worker(key.workerId)!) : type === 'grupo' ? (L.group(key.groupId)?.name ?? 'Contrata') : (L.company(sector)?.name ?? 'Minera Fortuna'))
 
-  const toggle = async (r: Row) => {
-    const id = `${r.groupId}|${r.worker.id}`
+  const unmark = async (id: string, rows: Row[], done: string) => {
     setBusy(id)
     try {
-      if (status(r.due, r.paid) === 'pagado') {
-        await unmarkCobros(db, user, [k(r)])
-        toast.ok(`Quitado: ${full(r.worker)} vuelve a "falta pagar".`)
-      } else {
-        const added = await markCobros(db, user, [k(r)], paidBy)
-        toast.ok(`${full(r.worker)} pagó ${money(added)}.`)
-      }
+      await unmarkCobros(db, user, rows.map(k))
+      toast.ok(done)
     } catch (e) {
       toast.error(e)
     } finally {
       setBusy(null)
     }
   }
-  const doGroup = async () => {
-    if (!ask) return
-    const { g, pay } = ask
-    setAsk(null)
-    setBusy(g.id)
+  const toggle = (r: Row) => {
+    const id = `${r.groupId}|${r.worker.id}`
+    if (status(r.due, r.paid) === 'pagado') return unmark(id, [r], `Quitado: ${full(r.worker)} vuelve a "falta pagar".`)
+    setPaying({ title: full(r.worker), id, rows: [r] })
+  }
+  const pay = async (how: CobroHow) => {
+    if (!paying) return
+    const { id, rows, title, group } = paying
+    setBusy(id)
     try {
-      const list = g.rows.filter((r) => (pay ? ['debe', 'parcial'].includes(status(r.due, r.paid)) : r.paid > 0))
-      if (pay) await markCobros(db, user, list.map(k), paidBy)
-      else await unmarkCobros(db, user, list.map(k))
-      const n = list.length
-      toast.ok(pay ? `${g.name}: marqué ${n} personas como pagadas.` : `${g.name}: quité la marca a ${n} personas.`)
+      const added = await markCobros(db, user, rows.map(k), paidBy, how)
+      const text = methodsText(typeof how === 'string' ? { [how]: added } : how)
+      toast.ok(group ? `${group}: marqué ${rows.length} ${rows.length === 1 ? 'persona' : 'personas'} (${text}).` : `${title} pagó: ${text}.`)
+      setPaying(null)
     } catch (e) {
       toast.error(e)
     } finally {
@@ -147,6 +151,11 @@ export function Cobrar() {
         <div className="elev rounded-2xl bg-bad/10 p-3 ring-1 ring-bad/30"><div className="text-xs text-bad sm:text-sm">Falta cobrar</div><div className="num text-lg font-semibold text-bad sm:text-2xl">{money(total - paid)}</div></div>
       </div>
       <div className="text-sm text-muted">{formatDate(period.from)} al {formatDate(period.to)} · {sectorName} · pagaron {paidPeople} de {people} personas</div>
+      {byMethod.some(([, v]) => v > 0) && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          {byMethod.map(([m, v]) => <span key={m} className="flex items-center gap-1.5">{METHOD_ICON[m]} {m} <b className="num">{money(v)}</b></span>)}
+        </div>
+      )}
 
       <div className="flex flex-col gap-2 sm:flex-row">
         <div className="relative flex-1">
@@ -182,7 +191,7 @@ export function Cobrar() {
                 <div className="num font-semibold">{money(g.paid)} <span className="font-normal text-muted">de {money(g.due)}</span></div>
                 <div className="mt-1 h-1.5 w-32 overflow-hidden rounded-full bg-bg"><div className="h-full rounded-full bg-ok" style={{ width: `${pct}%` }} /></div>
               </div>
-              <Button size="sm" variant={allPaid ? 'secondary' : 'success'} disabled={busy === g.id || g.due <= 0} onClick={() => setAsk({ g, pay: !allPaid })} className="w-full sm:w-auto">
+              <Button size="sm" variant={allPaid ? 'secondary' : 'success'} disabled={busy === g.id || g.due <= 0} onClick={() => (allPaid ? setAsk(g) : setPaying({ title: `Todo el grupo ${g.name}`, id: g.id, group: g.name, rows: g.rows.filter((r) => ['debe', 'parcial'].includes(status(r.due, r.paid))) }))} className="w-full sm:w-auto">
                 {allPaid ? 'Quitar pagado del grupo' : <><Check size={16} /> Todo el grupo pagó</>}
               </Button>
             </header>
@@ -197,6 +206,7 @@ export function Cobrar() {
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium">{full(r.worker)}</span>
                         <span className="block text-sm text-muted">{r.qty} {r.worker.kind === 'extras' ? (r.qty === 1 ? 'plato' : 'platos') : r.qty === 1 ? 'comida' : 'comidas'} · <span className="num">{money(r.due)}</span>{st === 'parcial' && <span className="text-warn"> · falta {money(r.due - r.paid)}</span>}</span>
+                        {r.paid > 0 && <span className="block text-sm text-ok">{methodsText(r.by)}</span>}
                       </span>
                       <button
                         disabled={busy === id || st === 'nada'}
@@ -216,10 +226,10 @@ export function Cobrar() {
         )
       })}
 
-      <Modal open={!!ask} onClose={() => setAsk(null)} title={ask?.pay ? '¿Todo el grupo pagó?' : '¿Quitar la marca de pagado?'} footer={<><Button variant="secondary" onClick={() => setAsk(null)}><X size={16} /> Cancelar</Button><Button variant={ask?.pay ? 'success' : 'danger'} onClick={doGroup}>{ask?.pay ? 'Sí, todos pagaron' : 'Sí, quitar'}</Button></>}>
-        {ask && (ask.pay
-          ? <p>Se marcan como pagadas las {ask.g.rows.filter((r) => status(r.due, r.paid) !== 'pagado' && r.due > 0).length} personas de <b>{ask.g.name}</b> que faltan, por <b>{money(ask.g.due - ask.g.paid)}</b>, del {formatDate(period.from)} al {formatDate(period.to)}.</p>
-          : <p>Las personas de <b>{ask.g.name}</b> vuelven a "falta pagar" en este periodo. Los pagos quedan anulados en el historial.</p>)}
+      {paying && <PayHow title={paying.title} detail={`${paying.group ? `${paying.rows.length} ${paying.rows.length === 1 ? 'persona' : 'personas'} · ` : ''}${formatDate(period.from)} al ${formatDate(period.to)}`} keys={paying.rows.map(k)} busy={busy === paying.id} onPay={pay} onClose={() => setPaying(null)} />}
+
+      <Modal open={!!ask} onClose={() => setAsk(null)} title="¿Quitar la marca de pagado?" footer={<><Button variant="secondary" onClick={() => setAsk(null)}><X size={16} /> Cancelar</Button><Button variant="danger" onClick={() => { if (!ask) return; const rows = ask.rows.filter((r) => r.paid > 0); setAsk(null); void unmark(ask.id, rows, `${ask.name}: quité la marca a ${rows.length} personas.`) }}>Sí, quitar</Button></>}>
+        {ask && <p>Las personas de <b>{ask.name}</b> vuelven a "falta pagar" en este periodo. Los pagos quedan anulados en el historial.</p>}
       </Modal>
     </div>
   )
