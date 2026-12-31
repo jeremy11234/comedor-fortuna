@@ -127,7 +127,7 @@ function UpdateStatus({ menu }: { menu?: boolean }) {
   const label = 'Hay una versión nueva. Tocar para actualizar ahora'
   // en el celular va en el menú "Más": en la cabecera taparía el nombre del sector
   if (menu) return (
-    <button type="button" onClick={applyUpdate} aria-label={label} className="mx-3 flex h-11 items-center justify-center gap-2 rounded-lg bg-white/15 text-sm font-semibold text-white">
+    <button type="button" onClick={applyUpdate} aria-label={label} className="mx-3 flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-white/15 text-sm font-semibold text-white">
       <RefreshCw size={16} /> Actualizar la app
     </button>
   )
