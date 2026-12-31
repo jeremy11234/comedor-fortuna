@@ -11,6 +11,7 @@ import { addDays, inRange, today } from '../lib/dates'
 import { isAuto } from '../lib/autoAbsent'
 import { can, registerConsumption, setMark, undoConsumption, voidConsumption } from '../lib/engine'
 import { useLookups } from '../lib/hooks'
+import { useKept } from '../lib/autoUpdate'
 
 const MEALS: { id: string; label: string; icon: ReactNode }[] = [
   { id: 'desayuno', label: 'Desayuno', icon: <Coffee size={20} /> },
@@ -34,12 +35,12 @@ export function Mark() {
   const L = useLookups()
   const user = useUser()
   const toast = useToast()
-  const [date, setDate] = useState(today())
+  const [date, setDate] = useKept('date', today)
   const [sector] = useSector(L)
   const [scope, setScope] = useScope(sector)
-  const [q, setQ] = useState('')
+  const [q, setQ] = useKept('q', '')
   const [busy, setBusy] = useState<string | null>(null)
-  const [onlyMissing, setOnlyMissing] = useState(false)
+  const [onlyMissing, setOnlyMissing] = useKept('missing', false)
   const [bulk, setBulk] = useState<string | null>(null)
 
   const data = useLiveQuery(async () => {

@@ -14,6 +14,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  RefreshCw,
   Settings,
   Sun,
   Table2,
@@ -33,6 +34,7 @@ import { can, type Permission } from '../lib/engine'
 import { applyPayerSetup, ensureSectors, organizeOneCompany } from '../lib/organize'
 import { ResetModal } from './ResetData'
 import { CLOUD_ENABLED, onSyncState, syncNow, syncState, type SyncState } from '../lib/cloud'
+import { applyUpdate, useUpdateWaiting } from '../lib/autoUpdate'
 import { OneTimeExcelReload } from './ExcelImport'
 import { ProfileButton, ProfilePicker, sectorsOf } from './Sector'
 import { useLookups, useSectorId } from '../lib/hooks'
@@ -115,6 +117,17 @@ function SyncStatus() {
     <button type="button" onClick={() => void syncNow()} title={st.error ?? 'Tocar para enviar y recibir ahora'} aria-label={`Conexión: ${m.text}`} className={cx('flex items-center gap-1.5 rounded-full px-2.5 py-2 text-xs font-medium sm:py-1', m.cls)}>
       {st.status === 'sin-internet' ? <CloudOff size={14} /> : <Cloud size={14} />}
       <span className="hidden whitespace-nowrap sm:inline">{m.text}</span>
+    </button>
+  )
+}
+
+/** Versión nueva esperando a que nadie use la app; tocar para no esperar. */
+function UpdateStatus() {
+  if (!useUpdateWaiting()) return null
+  return (
+    <button type="button" onClick={applyUpdate} title="Se actualiza sola cuando nadie la esté usando. Tocar para hacerlo ahora." aria-label="Hay una versión nueva. Tocar para actualizar ahora" className="flex items-center gap-1.5 rounded-full bg-info/15 px-2.5 py-2 text-xs font-medium text-info sm:py-1">
+      <RefreshCw size={14} />
+      <span className="hidden whitespace-nowrap sm:inline">Actualizar</span>
     </button>
   )
 }
@@ -235,6 +248,7 @@ export function Layout() {
           </button>
           {L && <ProfileButton L={L} onOpen={() => setPicking(true)} />}
           <div className="ml-auto flex items-center gap-2">
+            <UpdateStatus />
             <SyncStatus />
             {!CLOUD_ENABLED && <BackupStatus />}
             <button aria-label={dark ? 'Modo claro' : 'Modo oscuro'} className="rounded-lg p-2 hover:bg-bg" onClick={() => setDark(!dark)}>

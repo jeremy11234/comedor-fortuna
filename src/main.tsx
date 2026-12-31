@@ -8,6 +8,7 @@ import { db } from './db/schema'
 import './index.css'
 import { seedDefaults } from './lib/engine'
 import { trackChanges } from './lib/cloud'
+import { startAutoUpdate } from './lib/autoUpdate'
 import { ErrorScreen } from './components/ErrorScreen'
 import { CloudGate } from './components/CloudGate'
 import { History, Reports, Settings, Users } from './pages/Admin'
@@ -29,6 +30,7 @@ if (localStorage.getItem('fortuna-theme') === 'dark') document.documentElement.c
 navigator.storage?.persist?.().catch(() => {})
 // con la base en línea: anotar cada cambio para enviarlo a los otros equipos
 trackChanges(db)
+startAutoUpdate()
 seedDefaults(db).catch(console.error)
 
 function App() {
