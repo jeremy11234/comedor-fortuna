@@ -11,7 +11,7 @@ import { approveSettlement, can, debtByCampaign, computeSettlement, registerPaym
 import { downloadFile, fullName, sectorFilter, toCSV, useLookups, useSectorId, type Lookups } from '../lib/hooks'
 import { money, parseMoney } from '../lib/money'
 
-export const METHODS = ['Efectivo', 'Transferencia', 'Depósito', 'Yape', 'Plin', 'Descuento por planilla', 'Otro']
+export const METHODS = ['Efectivo', 'Transferencia', 'Depósito', 'Yape', 'BCP', 'Plin', 'Descuento por planilla', 'Otro']
 
 export const TYPE_LABEL: Record<string, string> = { empresa: 'Minera', grupo: 'Contrata', trabajador: 'Persona' }
 

@@ -25,7 +25,7 @@ import {
   voidPayment,
 } from './engine'
 import { fortnight14, quincena } from './dates'
-import { markCobros, registerExtra, setMark, setMealPrice, unmarkCobros } from './engine'
+import { markCobros, pendingCobros, registerExtra, setMark, setMealPrice, unmarkCobros } from './engine'
 
 let db: ComedorDB
 let admin: User
@@ -400,6 +400,51 @@ describe('Cobrar: marcar quién pagó', () => {
     // quitar la marca del mes quita las dos
     expect(await unmarkCobros(db, admin, [k('2026-03-01', '2026-03-31')])).toBe(2)
     expect((await accountView(db, 'trabajador', d.luis.id)).balance).toBe(2 * one)
+  })
+})
+
+describe('Cobrar con efectivo, Yape y BCP', () => {
+  const k = (d: Awaited<ReturnType<typeof setup>>, workerId: string) => ({ workerId, groupId: workerId === d.luis.id ? d.seg.id : workerId === d.juan.id ? d.mant.id : d.oper.id, from: '2026-03-01', to: '2026-03-14' })
+  const live = async () => (await db.payments.toArray()).filter((p) => p.status === 'vigente')
+
+  it('una parte en cada uno: dos pagos que suman lo que debía, y quitar la marca anula los dos', async () => {
+    const d = await setup()
+    await reg(d.luis.id, '2026-03-02', 'almuerzo')
+    await reg(d.luis.id, '2026-03-02', 'cena')
+    const key = k(d, d.luis.id)
+    expect(await pendingCobros(db, [key])).toBe(3000)
+    await markCobros(db, admin, [key], () => 'Luis', { Efectivo: 1000, Yape: 2000 })
+    expect((await live()).map((p) => [p.method, p.amount]).sort()).toEqual([['Efectivo', 1000], ['Yape', 2000]])
+    expect((await accountView(db, 'trabajador', d.luis.id)).balance).toBe(0)
+    expect(await unmarkCobros(db, admin, [key])).toBe(2)
+    expect((await accountView(db, 'trabajador', d.luis.id)).balance).toBe(3000)
+  })
+
+  it('todo en Yape, y completar solo lo que falta', async () => {
+    const d = await setup()
+    const key = k(d, d.luis.id)
+    await reg(d.luis.id, '2026-03-02', 'almuerzo')
+    await markCobros(db, admin, [key], () => 'Luis', 'Yape')
+    await reg(d.luis.id, '2026-03-03', 'almuerzo')
+    await markCobros(db, admin, [key], () => 'Luis', { Efectivo: 500, BCP: 1000 })
+    expect((await live()).map((p) => [p.method, p.amount]).sort()).toEqual([['BCP', 1000], ['Efectivo', 500], ['Yape', 1500]])
+  })
+
+  it('un grupo reparte los montos entre su gente sin perder céntimos', async () => {
+    const d = await setup()
+    await reg(d.juan.id, '2026-03-02', 'almuerzo')
+    await reg(d.ana.id, '2026-03-02', 'almuerzo')
+    await markCobros(db, admin, [k(d, d.juan.id), k(d, d.ana.id)], () => 'ABC', { Efectivo: 1999, Yape: 501, BCP: 500 })
+    const sum = async (f: (p: Awaited<ReturnType<typeof live>>[number]) => boolean) => (await live()).filter(f).reduce((t, p) => t + p.amount, 0)
+    expect([await sum((p) => p.method === 'Efectivo'), await sum((p) => p.method === 'Yape'), await sum((p) => p.method === 'BCP')]).toEqual([1999, 501, 500])
+    expect([await sum((p) => p.cobro!.workerId === d.juan.id), await sum((p) => p.cobro!.workerId === d.ana.id)]).toEqual([1500, 1500])
+  })
+
+  it('no guarda nada si las partes no suman lo que falta o alguna no es válida', async () => {
+    const d = await setup()
+    await reg(d.luis.id, '2026-03-02', 'almuerzo')
+    for (const how of [{ Efectivo: 700, Yape: 700 }, { Efectivo: 1600, Yape: -100 }, { Efectivo: 800.5, BCP: 699.5 }, {}]) await expectError(markCobros(db, admin, [k(d, d.luis.id)], () => 'Luis', how), 'validacion')
+    expect(await db.payments.count()).toBe(0)
   })
 })
 
