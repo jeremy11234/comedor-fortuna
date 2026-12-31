@@ -10,7 +10,8 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      injectRegister: 'auto',
+      // la registra src/lib/autoUpdate.ts, que además la aplica sola cuando nadie está usando la app
+      injectRegister: null,
       manifest: {
         name: 'Comedor Fortuna',
         short_name: 'Fortuna',
@@ -28,7 +29,7 @@ export default defineConfig({
         ],
       },
       // jsPDF trae piezas para convertir HTML que la app no usa: no se guardan en el equipo
-      workbox: { globPatterns: ['**/*.{js,css,html,svg,png,woff2}'], globIgnores: ['**/{html2canvas,purify,index.es}*'] },
+      workbox: { skipWaiting: true, clientsClaim: true, globPatterns: ['**/*.{js,css,html,svg,png,woff2}'], globIgnores: ['**/{html2canvas,purify,index.es}*'] },
     }),
   ],
   test: { environment: 'node', setupFiles: ['./src/test/setup.ts'] },

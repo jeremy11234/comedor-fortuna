@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Check, ChevronDown, Eye, EyeOff, Lock } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useKept } from '../lib/autoUpdate'
 import { db } from '../db/schema'
 import type { Company } from '../db/schema'
 import { MAIN_COMPANY } from '../lib/organize'
@@ -63,8 +64,12 @@ export const defaultScope = (sector: string) => (sector ? `c:${sector}` : '')
 
 /** Grupo elegido en una pantalla: empieza con todos los del sector, también al cambiar de sector. */
 export function useScope(sector: string): [string, (scope: string) => void] {
-  const [picked, setPicked] = useState<{ sector: string; scope: string } | null>(null)
-  useEffect(() => setPicked(null), [sector])
+  const [picked, setPicked] = useKept<{ sector: string; scope: string } | null>('scope', null)
+  const before = useRef('')
+  useEffect(() => {
+    if (before.current && before.current !== sector) setPicked(null)
+    before.current = sector
+  }, [sector, setPicked])
   return [picked?.sector === sector ? picked.scope : defaultScope(sector), (v) => setPicked({ sector, scope: v })]
 }
 

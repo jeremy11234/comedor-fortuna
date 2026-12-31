@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useState } from 'react'
+import { useKept } from '../lib/autoUpdate'
 import { db } from '../db/schema'
 import { useSectorId } from '../lib/hooks'
 import { addDays, currentQuincena, DEFAULT_ANCHOR, sectorAnchor, formatDate, fortnight14, parseISO, today, toISODate, week, type Period } from '../lib/dates'
@@ -48,10 +48,10 @@ function endOf(kind: PeriodKind, start: ISODate): ISODate {
 
 export function usePeriod(initial: PeriodKind = 'c14') {
   const anchor = useAnchor()
-  const [kind, setKindRaw] = useState<PeriodKind>(initial)
-  const [start, setStart] = useState<ISODate | null>(null) // null = según el calendario normal
-  const [from, setFrom] = useState(currentQuincena(today()).from)
-  const [to, setTo] = useState(today())
+  const [kind, setKindRaw] = useKept<PeriodKind>('kind', initial)
+  const [start, setStart] = useKept<ISODate | null>('start', null) // null = según el calendario normal
+  const [from, setFrom] = useKept('from', () => currentQuincena(today()).from)
+  const [to, setTo] = useKept('to', today)
   const s = start ?? defaultStart(kind, anchor)
   const period: Period = kind === 'rango' ? { from, to, label: `Del ${formatDate(from)} al ${formatDate(to)}` } : (() => {
     // sin fecha elegida, la quincena es la del calendario (1–15 o 16–fin de mes)

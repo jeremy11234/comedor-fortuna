@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { useKept } from '../lib/autoUpdate'
 import { useUser } from '../auth'
 import { METHOD_ICON, PayHow } from '../components/PayHow'
 import { usePeriod } from '../components/PeriodPicker'
@@ -28,8 +29,8 @@ export function Cobrar() {
   const toast = useToast()
   const [sector] = useSector(L)
   const { period, picker, shift } = usePeriod('c14')
-  const [filter, setFilter] = useState<Filter>('todos')
-  const [q, setQ] = useState('')
+  const [filter, setFilter] = useKept<Filter>('filter', 'todos')
+  const [q, setQ] = useKept('q', '')
   const [closed, setClosed] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState<string | null>(null)
   const [ask, setAsk] = useState<GroupBlock | null>(null)
